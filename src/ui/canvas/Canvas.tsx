@@ -14,6 +14,7 @@ import { collapsedPorts, collapsedSize, frameBox, frameId, groupIdOfFrame, group
 import { NODE_COLORS, UNKNOWN_NODE_COLOR } from '../node-colors';
 import { ProjectToolbar } from './ProjectToolbar';
 import { DRAG_TYPE, NOTE_DRAG } from './Palette';
+import { ViewSwitch } from '../simple/ViewSwitch';
 
 const nodeTypes = { cms: CmsNode, cmsGroup: GroupFrame, cmsNote: NoteCard };
 type FlowNode = CmsFlowNode | GroupFlowNode | NoteFlowNode;
@@ -76,12 +77,12 @@ export function Canvas() {
   // Fit the view to a group (from the Groups list).
   const fittedTo = useRef(0);
   useEffect(() => {
-    if (!fitTo || fitTo.n === fittedTo.current) return;
+    if (!initialized || !fitTo || fitTo.n === fittedTo.current) return;
     fittedTo.current = fitTo.n;
     const group = graph.groups?.find((g) => g.id === fitTo.groupId);
     const ids = group?.collapsed ? [frameId(group.id)] : [...fitTo.nodeIds, ...(group ? [frameId(group.id)] : [])];
     void fitView({ nodes: ids.map((id) => ({ id })), padding: 0.25, maxZoom: 1, duration: 250 });
-  }, [fitTo, graph.groups, fitView]);
+  }, [initialized, fitTo, graph.groups, fitView]);
 
   // Expanded groups lie above other nodes; the one last expanded, selected or dragged (or with a node selected) on top.
   const [raised, setRaised] = useState<string[]>([]);
@@ -333,6 +334,7 @@ export function Canvas() {
         <Controls />
         <MiniMap pannable zoomable className="minimap" style={{ width: 160, height: 100 }} nodeColor={nodeColor} nodeStrokeColor={nodeStroke} nodeBorderRadius={3} nodeComponent={MiniMapNode} />
         <Panel position="top-left" className="canvas-toolbar">
+          <ViewSwitch />
           <ExampleButtons />
           {graph.nodes.length > 0 && (
             <button type="button" className="ghost" onClick={() => editorStore.getState().clear()}>
@@ -355,7 +357,7 @@ export function Canvas() {
   );
 }
 
-function ExampleButtons() {
+export function ExampleButtons() {
   const [loading, setLoading] = useState<string | undefined>();
   const confirmReplace = () => !editorStore.getState().graph.nodes.length || window.confirm('Replace the current graph with the example?');
   // These are whole project files (with their Word, HTML and video files), so they are downloaded only when asked for.

@@ -28,7 +28,7 @@ export default defineConfig({
     },
   },
   test: {
-    include: ['tests/engine/**/*.test.ts', 'tests/store/**/*.test.ts'],
+    include: ['tests/engine/**/*.test.ts', 'tests/store/**/*.test.ts', 'tests/simple/**/*.test.ts'],
     environment: 'node',
   },
 });

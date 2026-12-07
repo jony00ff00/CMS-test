@@ -23,6 +23,11 @@ export interface InsertItem {
   /** Where it goes: next to every match of this selector (in the document coming into Where). */
   selector: SelectorConfig;
   place: InsertPlace;
+  /**
+   * A point picked in the preview (e.g. in the Simple view). When set it is used instead of `selector` and `place`:
+   * the item goes at the point's anchor, at the point's own place.
+   */
+  point?: InsertionPoint;
   /** What it adds (not content from another node: each item holds its own). */
   content: Exclude<InsertContent, { kind: 'selection' }>;
   /** Its place may be gone (e.g. a step the writer removed): then it is left out with a warning, not a problem. */
@@ -156,13 +161,15 @@ async function insertItems(whereValue: unknown, kind: string, items: InsertItem[
   let inserted = 0;
   for (const [i, item] of items.entries()) {
     const name = `Item ${i + 1}${item.label ? ` (${item.label})` : ''}`;
-    const r = await insertContent(doc, { mode: 'selector', selector: item.selector, place: item.place }, item.content, files);
+    const where: InsertWhere = item.point ? { mode: 'point', point: item.point } : { mode: 'selector', selector: item.selector, place: item.place };
+    const r = await insertContent(doc, where, item.content, files);
     if (r.waiting) {
       warnings.push(`${name}: ${r.waiting}`);
       continue;
     }
     for (const w of r.warnings) if (!/matched nothing/.test(w)) warnings.push(`${name}: ${w}`);
-    if (r.inserted === 0) (item.optional ? warnings : problems).push(`${name}: its place was not found${item.optional ? ', so it is left out' : ''}`);
+    if (r.needsAttention && !item.optional) problems.push(`${name}: its place is gone (the text around it changed)`);
+    else if (r.inserted === 0) (item.optional ? warnings : problems).push(`${name}: its place was not found${item.optional ? ', so it is left out' : ''}`);
     inserted += r.inserted;
     doc = r.document;
   }
