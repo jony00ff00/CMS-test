@@ -13,7 +13,18 @@ A visual, node-based CMS that runs entirely in the browser:
 
 The project is saved in the browser, can be saved and opened as a project file, and has undo and redo.
 
-Try it: https://jony00ff00.github.io/CMS-test/ (click **HTML example** or **JSON example**).
+**Simple view.** Switch **Nodes | Simple** (top left) for the same project without nodes, in three steps:
+
+1. **Documents**: the original documents (Word, PowerPoint, HTML, JSON) and what each is for; replace a file, add
+   or remove one.
+2. **Additions**: the pictures, videos, text and other elements added to them, where they go ("Before the section
+   “Rainfall”") and on which pages; edit, reorder or remove them, or add one by clicking in the page.
+3. **Pages**: preview each page, see its problems, download it or all of them as a zip, and add a page.
+
+Everything changed there is in the nodes too. **Open in new window** shows the Simple view next to the node editor.
+An empty project offers **Start from**: one document → pages, or text into a developer’s page code.
+
+Try it: https://jony00ff00.github.io/CMS-test/ (click **HTML example**, **Two documents** or **Two outputs**).
 
 ## Development
 

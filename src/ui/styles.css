@@ -95,7 +95,7 @@ input:focus, select:focus, textarea:focus, button:focus-visible { outline: 2px s
 
 .canvas { grid-area: canvas; position: relative; min-width: 0; container-type: inline-size; }
 /* A narrow canvas (the preview is a sidebar now): the project toolbar goes below the example buttons. */
-@container (max-width: 860px) {
+@container (max-width: 1100px) {
   .canvas .react-flow__panel.top.right { top: 46px; }
 }
 .canvas-toolbar { display: flex; gap: 0.4rem; align-items: center; }

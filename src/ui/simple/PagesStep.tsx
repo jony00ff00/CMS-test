@@ -35,7 +35,7 @@ export function PagesStep({ summary }: { summary: ProjectSummary }) {
         if (c) zip.file(p.fileName, c.content);
       }
       const blob = await zip.generateAsync({ type: 'blob' });
-      const base = ready[0].fileName.replace(/(-[^-.]+)?(\.slides)?\.(html|json)$/, '').replace(/\.edited$/, '') || 'pages';
+      const base = commonName(ready.map((p) => p.fileName.replace(/(\.slides|\.edited)?\.(html|json)$/, ''))) || 'pages';
       download(`${base}-pages.zip`, blob, 'application/zip');
       const left = summary.pages.length - ready.length;
       if (left) editorStore.getState().notify('info', `${left} ${left === 1 ? 'page was' : 'pages were'} left out of the zip: ${summary.pages.filter((p) => !p.downloadable).map((p) => `${p.name} (${p.reason})`).join(', ')}.`);
@@ -186,6 +186,13 @@ function AddPage({ summary, onDone }: { summary: ProjectSummary; onDone(): void 
       </div>
     </div>
   );
+}
+
+/** What the names start with ("garden-year" for "garden-year" and "garden-year-interactive"). */
+function commonName(names: string[]): string {
+  let prefix = names[0] ?? '';
+  for (const n of names) while (!n.startsWith(prefix)) prefix = prefix.slice(0, -1);
+  return prefix.replace(/[-_. ]+$/, '');
 }
 
 function withoutScripts(doc: CmsDocument): CmsDocument {

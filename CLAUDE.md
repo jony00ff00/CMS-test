@@ -257,7 +257,7 @@ Snippet nodes wrap or add to those parts, and Output previews or exports the res
   36 px `PanelRail` (the inspector's shows the selected node); grid widths come from `--palette-width` /
   `--inspector-width` / `--preview-width`. A minimised preview stays mounted (it may be showing in its own window)
   as a 36 px strip (`RailButton`, noting "in its own window"); while it is in its own window the column is 240 px.
-  The canvas is a size container: below 860 px wide the project toolbar moves under the example buttons.
+  The canvas is a size container: below 1100 px wide the project toolbar moves under the example buttons (and the Nodes | Simple switch).
 - `src/store/editor-store.ts`: zustand store (`createEditorStore` for tests, `editorStore` / `useEditor` in the
   app). Holds `graph`, `files`, `selectedId`, `results`, `notice`. Changes to the graph or files re-evaluate
   after 150 ms; position-only changes do not. Stale evaluations are dropped. `whenIdle()` for tests.
@@ -433,6 +433,52 @@ Snippet nodes wrap or add to those parts, and Output previews or exports the res
 - The canvas fits the view only after loading an example, never while nodes are added (it would move them
   under the pointer).
 
+## Simple view
+- A second editor without nodes: store `view` (`'nodes' | 'simple'`, `setView`, remembered in localStorage
+  `node-cms:view` unless `storage: null`); `ViewSwitch` ("Nodes | Simple", `src/ui/simple/ViewSwitch.tsx`) in the
+  canvas toolbar and the Simple header. `App` renders `SimpleView` (lazy-loaded: its own chunk) instead of the four
+  columns; "Open in new window" renders it in its own window with a portal (`openEditorWindow` in
+  `preview-window.ts`, the node editor stays in the main window; "Back to the editor window"). `showInNodeEditor(id)`
+  ("Change in node editor") switches to the nodes with that node selected and in view.
+- Pure model `src/simple/model.ts` (no React; tests in `tests/simple/`, opened with `openExample` from
+  `tests/simple/helpers.ts`): `describeProject(graph, { base, variants }, files)` → `documents` (role from the
+  connections: Fill template `template` → "Page code (HTML template)", `content` → "Text (from Word)", copied into
+  an Insert's content, "Added at the end of the page", else "Main document"), `fill` (the first Fill template's rows
+  with status from its report), `additions` (one per Insert item, or the Insert's single content, a removal
+  ("Leaves out …"), or a Snippet; `uses` per page after the node with what it adds there (`variantConfig` per Output
+  variant), `differs`, status from item-numbered problems / warnings), `pages` (one per Output: problems with their
+  `step`, `fileName` from the source name + variant, made unique, `downloadable` / `reason`), `pageGroups` (pages by
+  variant), `advanced` (other nodes). `describePlace` / `describeTarget` / `describePoint` put places in words
+  ("After the first paragraph" for `h1 + p`, "Before step “tie”" for `[data-step]`, "Before the section “Rainfall”",
+  a CSS fallback). `progressOf` for the progress strip. Store `baseResults` (results with the nodes' own settings)
+  feeds it.
+- Edits `src/simple/edit.ts`: pure `(graph, …) → graph`, applied with store `applyGraph(graph, files?)` (one undo step,
+  keeps groups and notes). Documents: `replaceDocumentFile` (keeps the settings when the kind is the same),
+  `setDocumentOptions`, `addDocument` (empty project: source → Output "Page"; else connected to every Output, which
+  appends it), `removeDocument`. Items: `updateItemContent` / `updateNodeContent` (`pageKey` = a variant, "" for the
+  own settings, undefined = everywhere), `updateItem`, `removeItem`, `moveItem`, `setItemPages`; all go through
+  `mapPerVariant` (own settings take ""; variants keep only what differs). An Insert left with no items whose only
+  input is a document is taken out and its input joined to its outputs. `addAddition` (content + `{ point }` or
+  `{ selector, place }` + Output ids) reuses the Insert node with items closest to those pages whose other pages have
+  other variants, else adds "Added in Simple view" before each page's document. `InsertItem.point` (engine 0.10.0):
+  a picked point used instead of `selector` / `place` (a gone point is a problem unless optional). Pages: `addPage`
+  (copy of an Output with `variant` = the name), `removePage` (and nodes only it used; never the last),
+  `renamePage`, `setPageOptions`. Start from: `startOneDocument`, `startTextIntoCode` (code with `keepCode` + text →
+  Fill template (no rows: "Match by name" = `suggestFillRows`, `setFillRows`) → strict Output).
+- UI `src/ui/simple/`: `SimpleView` (header, progress strip, `StartFrom` when empty, steps 1–2 left, 3 right, sticky),
+  `DocumentsStep` (cards: kind badge, role, keep code / slides options, style names, Replace file… / Remove;
+  `FillSummaryView`), `AdditionsStep` (rows: thumbnail, title, label, where, page pills; `AdditionEditor` with page
+  tabs when it differs, `ContentFields` committed on blur / Enter, "On pages"; `AddAddition`: what, pages, where (end,
+  start, next to a heading (an element anchor on it), or "Click in the preview")), `PagesStep` (page tabs, Download,
+  Download all (.zip, JSZip loaded on demand, base name = what the file names share), problems with Show, "Add a
+  page", strict checkbox, Remove this page; `PagePreview`: the Output's html, or while picking the page's document
+  without scripts (a script could move text into a shadow root) with the bridge and the marker: a caret click →
+  "Put it": At the cursor / Before / After this <block>). `shared.tsx`: `SimpleContext` (page shown, picking, `goTo`
+  step + marked row), `useSummary`, `pageDocument`, `readDocument` / `readMedia`, `useFileUrl`, `StatusDot`.
+- e2e: `tests/e2e/simple-view.spec.ts` (both examples, downloads and zip, replace the Word file → problems → undo,
+  add a picture by clicking, a new page, the separate window, start from a document). A page's own script errors
+  (`about:srcdoc`) are ignored there.
+
 ## Commands
 - `npm run dev`: dev server
 - `npm test`: unit tests (must pass before every commit)
@@ -456,7 +502,7 @@ another document (wrap, source styles, heading levels, Content view, "Two docume
 connections, multi-selection, groups (G1–G5: group / name / colour / move as one, collapse, Groups list, duplicate),
 image selection (Images mode, click an image in the preview), notes on the canvas, page variants, Fill template node,
 problems (expectations), Replace node, Object text and Object without a Point, Position node, one Insert node (Object, Replace and Position merged; several items), groups above other nodes, trusted HTML code, Replace inside / match by match, scrolly examples (combined, and from the text alone), "Two outputs" example (static and interactive pages from one
-Word file; the JSON example button was removed), examples rebuilt on Fill template and page variants + Insert items, the scrolly example's static page. Ideas for later: merge node, subgraphs, evaluation in a Web Worker,
+Word file; the JSON example button was removed), examples rebuilt on Fill template and page variants + Insert items, the scrolly example's static page, the Simple view (documents · additions · pages without nodes, Start from). Ideas for later: merge node, subgraphs, evaluation in a Web Worker,
 dark mode, rich-text JSON formats (ProseMirror, Portable Text).
 
 ## Deployment
