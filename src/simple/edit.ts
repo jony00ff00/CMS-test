@@ -3,7 +3,7 @@
 import {
   cleanVariantName, downstreamOf, nodeRegistry, outputVariant, variantConfig, variantDifference, withVariantSettings, type DocumentSourceConfig,
   type Graph, type GraphEdge, type GraphNode, type InsertContent, type InsertionPoint, type InsertItem, type InsertPlace, type NodeRegistry,
-  type ObjectNodeConfig, type OutputConfig, type SelectorConfig, type StoredFile, type FillRow,
+  type ObjectNodeConfig, type OutputConfig, type SelectorConfig, type StoredFile, type FillRow, type UpdateDecision, type UpdateNodeConfig,
 } from '../engine';
 import { pruneGroups } from '../store/groups';
 import { docKind, pagesAfter } from './model';
@@ -365,4 +365,61 @@ export function startOneDocument(file: StoredFile): Graph {
 
 export function setFillRows(graph: Graph, nodeId: string, rows: FillRow[]): Graph {
   return withNode(graph, nodeId, (n) => ({ ...n, config: { ...(n.config as { rows: FillRow[] }), rows } }));
+}
+
+// ---------------------------------------------------------------------------------------------- update from new version
+
+/**
+ * "Update a page from a new version": a page made by hand (kept with its scripts and styles), the document it was made
+ * from and that document's new version, into "Update from new version", then one strict page.
+ */
+export function startUpdateFromVersion(page: StoredFile, original: StoredFile, updated: StoredFile): Graph {
+  const nodes: GraphNode[] = [
+    { id: 'page', type: 'documentSource', name: `Page (${page.name})`, config: { fileId: page.id, html: { keepCode: true } }, position: { x: 40, y: 40 } },
+    { id: 'original', type: 'documentSource', name: `Original (${original.name})`, config: { fileId: original.id }, position: { x: 40, y: 220 } },
+    { id: 'updated', type: 'documentSource', name: `New version (${updated.name})`, config: { fileId: updated.id }, position: { x: 40, y: 400 } },
+    { id: 'update', type: 'update', name: 'Update the page', config: {}, position: { x: 340, y: 200 } },
+    { id: 'result', type: 'output', name: 'Updated page', config: { ...(nodeRegistry.output.defaultConfig() as OutputConfig), strict: true }, position: { x: 640, y: 200 } },
+  ];
+  const edges: GraphEdge[] = [
+    { id: 'e1', source: 'page', sourcePort: 'document', target: 'update', targetPort: 'page' },
+    { id: 'e2', source: 'original', sourcePort: 'document', target: 'update', targetPort: 'original' },
+    { id: 'e3', source: 'updated', sourcePort: 'document', target: 'update', targetPort: 'updated' },
+    { id: 'e4', source: 'update', sourcePort: 'document', target: 'result', targetPort: 'document' },
+  ];
+  return { nodes, edges };
+}
+
+/** Set (or clear) what to do with one of an Update node's changes. */
+export function setUpdateDecision(graph: Graph, nodeId: string, key: string, decision: UpdateDecision | undefined): Graph {
+  return withNode(graph, nodeId, (n) => {
+    const { decisions: old, ...rest } = n.config as UpdateNodeConfig;
+    const decisions = { ...old };
+    if (decision) decisions[key] = decision;
+    else delete decisions[key];
+    return { ...n, config: Object.keys(decisions).length ? { ...rest, decisions } : rest };
+  });
+}
+
+/**
+ * After a round of changes: the updated page becomes the page (`page`, the saved result) and the new version becomes
+ * the original, so the next new version is compared with this one. Decisions are cleared (they were for these changes).
+ */
+export function makeNewBaseline(graph: Graph, updateId: string, page: StoredFile): Graph | undefined {
+  const into = (port: string) => graph.edges.find((e) => e.target === updateId && e.targetPort === port)?.source;
+  const pageId = into('page');
+  const originalId = into('original');
+  const updated = graph.nodes.find((n) => n.id === into('updated'));
+  if (!pageId || !originalId || updated?.type !== 'documentSource') return undefined;
+  const updatedConfig = updated.config as DocumentSourceConfig;
+  let next = withNode(graph, pageId, (n) => ({ ...n, config: { ...(n.config as DocumentSourceConfig), fileId: page.id } }));
+  next = withNode(next, originalId, (n) => ({ ...n, config: { ...updatedConfig } }));
+  return setUpdateDecisionsCleared(next, updateId);
+}
+
+function setUpdateDecisionsCleared(graph: Graph, nodeId: string): Graph {
+  return withNode(graph, nodeId, (n) => {
+    const { decisions: _cleared, ...rest } = n.config as UpdateNodeConfig;
+    return { ...n, config: rest };
+  });
 }

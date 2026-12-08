@@ -559,3 +559,8 @@ body.simple-window { margin: 0; height: 100vh; overflow: auto; }
 .update-text del { color: var(--danger); background: rgba(220, 38, 38, 0.08); }
 .update-text ins { color: #166534; background: rgba(22, 101, 52, 0.1); text-decoration: none; }
 .update-change .button-row { margin-top: 2px; }
+.simple-update { border: 1px solid var(--border); border-left: 3px solid var(--node-update); border-radius: 8px; padding: 0.6rem 0.8rem; margin-bottom: 0.8rem; display: grid; gap: 0.4rem; }
+.simple-update-head { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
+.simple-update-head h3 { margin: 0; font-size: 0.95rem; }
+.simple-update .update-report { border-top: 0; padding-top: 0; }
+.simple-update .update-report > h3 { display: none; }

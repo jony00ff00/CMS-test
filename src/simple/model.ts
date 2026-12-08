@@ -3,7 +3,7 @@
 import {
   downstreamOf, isRepeatRow, outputVariant, topologicalSort, variantConfig, type CmsDocument, type DocumentSourceConfig, type FillReport, type FillRow,
   type Graph, type GraphNode, type InsertContent, type InsertionPoint, type InsertItem, type NodeResult, type ObjectNodeConfig, type ObjectPlace,
-  type OutputConfig, type SelectorConfig, type SnippetNodeConfig, type StoredFile,
+  type OutputConfig, type SelectorConfig, type SnippetNodeConfig, type StoredFile, type UpdateChange, type UpdateNodeConfig,
 } from '../engine';
 
 export type DocKind = 'html' | 'docx' | 'pptx' | 'json' | 'other';
@@ -114,9 +114,28 @@ export interface AdvancedNode {
   summary: string;
 }
 
+/** An "Update from new version" node: the changes it made in the page, and what needs the user. */
+export interface UpdateSummary {
+  nodeId: string;
+  name: string;
+  changes: UpdateChange[];
+  decisions: NonNullable<UpdateNodeConfig['decisions']>;
+  /** Changes made in the page, and changes that need the user (problems). */
+  applied: number;
+  problems: number;
+  /** How many of the original's pieces of text were recognised in the page. */
+  found?: number;
+  units?: number;
+  /** The node's own state: waiting for its documents, or an error. */
+  message?: string;
+  /** The pages it feeds (Output ids). */
+  pageIds: string[];
+}
+
 export interface ProjectSummary {
   documents: SimpleDocument[];
   fill?: FillSummary;
+  update?: UpdateSummary;
   additions: Addition[];
   pages: SimplePage[];
   pageGroups: PageGroup[];
@@ -180,11 +199,13 @@ export function describeProject(graph: Graph, results: Results, files: Record<st
   const additions: Addition[] = [];
   const advanced: AdvancedNode[] = [];
   let fill: FillSummary | undefined;
+  let update: UpdateSummary | undefined;
   const describedSelectors = new Set<string>();
 
   for (const node of order) {
     if (node.type === 'documentSource') documents.push(describeDocument(graph, node, results, files));
     else if (node.type === 'fillTemplate' && !fill) fill = describeFill(node, results);
+    else if (node.type === 'update' && !update) update = describeUpdate(graph, node, results);
     else if (node.type === 'object') {
       const found = describeInsert(graph, node, results);
       additions.push(...found);
@@ -197,10 +218,11 @@ export function describeProject(graph: Graph, results: Results, files: Record<st
   for (const node of order) {
     if (['documentSource', 'object', 'snippet', 'output'].includes(node.type)) continue;
     if (node.type === 'fillTemplate' && fill?.nodeId === node.id) continue;
+    if (node.type === 'update' && update?.nodeId === node.id) continue;
     if (node.type === 'selector' && describedSelectors.has(node.id)) continue;
     advanced.push({ nodeId: node.id, name: nodeName(node), type: TYPE_NAMES[node.type] ?? node.type, summary: summarise(node) });
   }
-  return { documents, fill, additions, pages, pageGroups, advanced };
+  return { documents, fill, ...(update && { update }), additions, pages, pageGroups, advanced };
 }
 
 function safeOrder(graph: Graph): GraphNode[] {
@@ -295,6 +317,26 @@ function describeFill(node: GraphNode, results: Results): FillSummary {
         : r.problem ?? r.warning ?? (isRepeatRow(row) ? `${r.filled} ${r.filled === 1 ? 'item' : 'items'}` : r.filled ? 'Filled' : 'Nothing to fill');
       return { id: row.id, label, status, detail };
     }),
+  };
+}
+
+const UPDATE_PROBLEMS = new Set(['not-found', 'low-confidence', 'conflict', 'not-placed']);
+
+function describeUpdate(graph: Graph, node: GraphNode, results: Results): UpdateSummary {
+  const result = results.base[node.id];
+  const changes = result?.status === 'ok' ? ((result.outputs.report as UpdateChange[] | undefined) ?? []) : [];
+  const info = (result?.info ?? {}) as { found?: number; units?: number };
+  const after = new Set(downstreamOf(graph, node.id));
+  return {
+    nodeId: node.id,
+    name: nodeName(node),
+    changes,
+    decisions: (node.config as UpdateNodeConfig)?.decisions ?? {},
+    applied: changes.filter((c) => c.status === 'applied').length,
+    problems: changes.filter((c) => UPDATE_PROBLEMS.has(c.status)).length,
+    ...(typeof info.found === 'number' && { found: info.found, units: info.units }),
+    ...(result && result.status !== 'ok' && { message: result.message ?? (result.status === 'error' ? 'Error' : 'Waiting…') }),
+    pageIds: graph.nodes.filter((n) => n.type === 'output' && after.has(n.id)).map((n) => n.id),
   };
 }
 
@@ -650,7 +692,8 @@ export function pageContent(result: NodeResult | undefined, format: SimplePage['
 export function progressOf(summary: ProjectSummary): Record<SimpleStep, 'todo' | 'done' | 'attention'> {
   const docs = summary.documents;
   const documents = !docs.length || docs.every((d) => d.status === 'none') ? 'todo' : docs.some((d) => d.status === 'error' || d.status === 'none') || summary.fill?.rows.some((r) => r.status === 'problem') ? 'attention' : 'done';
-  const additions = summary.additions.some((a) => a.status === 'problem') ? 'attention' : summary.additions.length ? 'done' : 'todo';
+  const additions =
+    summary.additions.some((a) => a.status === 'problem') || summary.update?.problems ? 'attention' : summary.additions.length || summary.update?.changes.length ? 'done' : 'todo';
   const pages = !summary.pages.length ? 'todo' : summary.pages.some((p) => p.problems.length || p.status === 'error') ? 'attention' : summary.pages.some((p) => p.downloadable) ? 'done' : 'todo';
   return { documents, additions, pages };
 }

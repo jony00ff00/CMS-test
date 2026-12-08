@@ -20,6 +20,7 @@ export function UpdateEditor({ node }: { node: GraphNode }) {
   const config = node.config as UpdateNodeConfig;
   const inputs = useEditor((s) => ['page', 'original', 'updated'].filter((p) => !s.graph.edges.some((e) => e.target === node.id && e.targetPort === p)).join(','));
   const result = useEditor((s) => s.results[node.id]);
+  const picking = useEditor((s) => (s.updatePick?.nodeId === node.id ? s.updatePick.key : undefined));
   const report = result?.status === 'ok' ? (result.outputs.report as UpdateChange[] | undefined) : undefined;
   const info = result?.info as { found?: number; units?: number; unchanged?: number } | undefined;
   const update = (patch: Partial<UpdateNodeConfig>) => editorStore.getState().updateConfig<UpdateNodeConfig>(node.id, (c) => ({ ...c, ...patch }));
@@ -83,21 +84,28 @@ export function UpdateEditor({ node }: { node: GraphNode }) {
           unchanged={info?.unchanged}
           decisions={config.decisions ?? {}}
           decide={decide}
+          onPick={(c) => editorStore.getState().setUpdatePick(picking === c.key ? undefined : { nodeId: node.id, key: c.key, text: c.new ?? '' })}
+          picking={picking}
         />
       )}
     </>
   );
 }
 
-function UpdateReport(props: {
+/** The list of changes, grouped by slide, with what can be done about each (also used by the Simple view). */
+export function UpdateReport(props: {
   report: UpdateChange[];
   found?: number;
   units?: number;
   unchanged?: number;
   decisions: Record<string, UpdateDecision>;
   decide: (key: string, decision: UpdateDecision | undefined) => void;
+  /** Pick a place for new text in the preview (where the preview can do it). */
+  onPick?: (change: UpdateChange) => void;
+  /** The change whose place is being picked. */
+  picking?: string;
 }) {
-  const { report, decisions, decide } = props;
+  const { report, decisions, decide, onPick, picking } = props;
   const applied = report.filter((c) => c.status === 'applied').length;
   const problems = report.filter((c) => PROBLEM.includes(c.status)).length;
   // Grouped by slide, in order.
@@ -135,7 +143,6 @@ function UpdateReport(props: {
           )}
           <ul className="update-changes">
             {g.changes.map((c) => {
-              const decision = decisions[c.key]?.action;
               const problem = PROBLEM.includes(c.status);
               return (
                 <li key={c.key} className={`update-change status-${c.status}`}>
@@ -147,33 +154,7 @@ function UpdateReport(props: {
                     </div>
                     <p className="update-text">{changeText(c)}</p>
                     {c.message !== 'Changed' && c.message !== 'Removed' && <p className="small muted">{c.message}</p>}
-                    {(decision || problem) && c.status !== 'not-placed' && (
-                      <div className="button-row">
-                        {decision ? (
-                          <button type="button" onClick={() => decide(c.key, undefined)}>
-                            Undo {decision === 'skip' ? 'skip' : 'apply anyway'}
-                          </button>
-                        ) : (
-                          <>
-                            {(c.status === 'low-confidence' || c.status === 'conflict') && (
-                              <button type="button" onClick={() => decide(c.key, { action: 'apply' })} title="Change the page where the text was found">
-                                Apply anyway
-                              </button>
-                            )}
-                            <button type="button" onClick={() => decide(c.key, { action: 'skip' })} title="Leave the page as it is here">
-                              Skip
-                            </button>
-                          </>
-                        )}
-                      </div>
-                    )}
-                    {c.status === 'not-placed' && !decision && (
-                      <div className="button-row">
-                        <button type="button" onClick={() => decide(c.key, { action: 'skip' })} title="Leave it out of the page">
-                          Leave out
-                        </button>
-                      </div>
-                    )}
+                    <ChangeActions change={c} decision={decisions[c.key]} decide={decide} onPick={onPick} picking={picking === c.key} />
                   </div>
                 </li>
               );
@@ -182,6 +163,60 @@ function UpdateReport(props: {
         </div>
       ))}
     </section>
+  );
+}
+
+function ChangeActions(props: {
+  change: UpdateChange;
+  decision?: UpdateDecision;
+  decide: (key: string, decision: UpdateDecision | undefined) => void;
+  onPick?: (change: UpdateChange) => void;
+  picking: boolean;
+}) {
+  const { change: c, decision, decide, onPick, picking } = props;
+  const added = c.kind === 'added';
+  if (picking) {
+    return (
+      <div className="button-row">
+        <span className="small warn-text">Click in the preview where it should go…</span>
+        <button type="button" onClick={() => onPick?.(c)}>
+          Cancel
+        </button>
+      </div>
+    );
+  }
+  if (decision) {
+    const undo = decision.action === 'skip' ? (added ? 'Undo leave out' : 'Undo skip') : decision.action === 'apply' ? 'Undo apply anyway' : 'Undo place';
+    return (
+      <div className="button-row">
+        {decision.action === 'place' && onPick && (
+          <button type="button" onClick={() => onPick(c)}>
+            Pick again
+          </button>
+        )}
+        <button type="button" onClick={() => decide(c.key, undefined)}>
+          {undo}
+        </button>
+      </div>
+    );
+  }
+  if (c.status === 'not-in-page' || c.status === 'skipped') return null;
+  return (
+    <div className="button-row">
+      {added && onPick && (
+        <button type="button" onClick={() => onPick(c)} title="Click in the preview where this text should go">
+          {c.status === 'applied' ? 'Move' : 'Pick a place'}
+        </button>
+      )}
+      {(c.status === 'low-confidence' || c.status === 'conflict') && (
+        <button type="button" onClick={() => decide(c.key, { action: 'apply' })} title="Change the page where the text was found">
+          Apply anyway
+        </button>
+      )}
+      <button type="button" className={c.status === 'applied' ? 'ghost' : undefined} onClick={() => decide(c.key, { action: 'skip' })} title={added ? 'Leave it out of the page' : 'Leave the page as it is here'}>
+        {added ? 'Leave out' : 'Skip'}
+      </button>
+    </div>
   );
 }
 

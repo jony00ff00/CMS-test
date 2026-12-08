@@ -393,6 +393,14 @@ export function ExampleButtons() {
       >
         {loading === 'two-outputs' ? 'Loading…' : 'Two outputs'}
       </button>
+      <button
+        type="button"
+        onClick={() => void loadProject('update', () => import('../../../examples/update-from-deck.node-cms.json?raw'))}
+        disabled={!!loading}
+        title="A page made by hand from a deck, updated with the changes of the deck’s new version"
+      >
+        {loading === 'update' ? 'Loading…' : 'Update a page'}
+      </button>
     </>
   );
 }

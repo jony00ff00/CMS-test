@@ -7,6 +7,8 @@ import { useEditor, type EditorState } from '../../store/editor-store';
 export interface Picking {
   pageId: string;
   point?: InsertionPoint;
+  /** Set when the place is for new text of an "Update from new version" node (that change's key). */
+  updateKey?: string;
   onPick(point: InsertionPoint): void;
 }
 

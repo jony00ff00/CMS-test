@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import { createEditorStore } from '../../src/store/editor-store';
 import { describeProject, type Results } from '../../src/simple/model';
 
-export async function openExample(name: 'ge16-scrolly' | 'two-outputs') {
+export async function openExample(name: 'ge16-scrolly' | 'two-outputs' | 'update-from-deck') {
   const store = createEditorStore({ storage: null, evaluateDelay: 0 });
   store.getState().openExampleProject(readFileSync(`examples/${name}.node-cms.json`, 'utf8'));
   await store.getState().whenIdle();

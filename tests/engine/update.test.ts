@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   diffVersions, documentUnits, GraphEvaluator, importPptx, locateUnits, nodeRegistry, normalizeText, normalizedOffset, pageText, parseHtml,
-  serialize, storeFile, updateFromVersion, wordDiff, type CmsDocument, type GraphEdge, type GraphNode,
+  insertionPointAt, serialize, storeFile, updateFromVersion, wordDiff, type CmsDocument, type GraphEdge, type GraphNode,
 } from '../../src/engine';
 import { fixture } from './helpers';
 
@@ -148,10 +148,12 @@ describe('updating a page from a new version', () => {
       ['changed', 'applied'],
       ['removed', 'applied'],
       ['removed', 'applied'],
-      ['added', 'not-placed'],
-      ['added', 'not-placed'],
+      ['added', 'applied'],
+      ['added', 'applied'],
     ]);
-    expect(body(r.document)).toContain('<p><em>Revenue grew fast</em></p><ol><li>Keep me</li></ol>');
+    // The new paragraphs take the place of the one that went, as copies of its element.
+    expect(body(r.document)).toBe('<p><em>Revenue grew fast</em></p><ol><li>Keep me</li></ol><p>Lead.</p><p>Tail.</p>');
+    expect(r.changes[3].message).toBe('Added (a copy of the page’s p in place of “Lead. Drop this too. Tail.”)');
   });
 
   it('removes text inside a block that holds more, with its space', () => {
@@ -178,14 +180,26 @@ describe('updating a page from a new version', () => {
     expect(out).toContain('<p>We meet at the north gate at 9 am</p>');
     // The removed slide's section goes as a whole.
     expect(out).not.toContain('last-year');
+    // A new bullet: a copy of its neighbour's <li> (without the <strong> of the old text).
+    expect(out).toContain('<li>Double the number of volunteers</li><li>Start a compost project</li></ol>');
+    // A new slide: a copy of the slide before it (its section, without its id), filled in order, extra paragraphs gone.
+    expect(out).toContain('</section><section><h2>Workshops</h2><p>Pruning, 12 April</p><p>Composting, 3 May</p></section><footer>');
     // The page's own parts stay.
     expect(out).toContain('<p class="intro">Everything we agreed at the spring meeting, in one page.</p>');
     expect(out).toContain("document.getElementById('year')");
     expect(out).toContain('<h1>Garden club <em>plan</em></h1>');
-    expect(r.problems).toEqual([
-      'Slide 2 “This year’s goals”: new text “Start a compost project” was not added to the page',
-      'Slide 4 “Volunteer days”: “Meet at the north gate at 9:00” changed, but the page’s wording differs there',
-      'Slide 5 “Workshops” is new: its 3 pieces of text were not added to the page',
+    expect(r.problems).toEqual(['Slide 4 “Volunteer days”: “Meet at the north gate at 9:00” changed, but the page’s wording differs there']);
+    expect(r.changes.filter((c) => c.kind === 'added').map((c) => c.message)).toEqual([
+      'Added (a copy of the page’s li in place of “Open the seed library in May”)',
+      'Added with its slide (a copy of slide 4’s section)',
+      'Added with its slide (a copy of slide 4’s section)',
+      'Added with its slide (a copy of slide 4’s section)',
+    ]);
+    // Where the new text is in the result, for the "Changes" view.
+    expect(r.changed.document).toBe(r.document);
+    expect(r.changed.matches.map((m) => m.text)).toEqual([
+      'Spring meeting, April 2026', 'Plant 60 new trees along the river', 'Start a compost project', '€3,600', '€350',
+      'Second Saturday of every month', 'Workshops', 'Pruning, 12 April', 'Composting, 3 May',
     ]);
     expect(r.changes.find((c) => c.status === 'conflict')?.message).toBe('The page says it differently (“We meet at the north gate at 9 am”): not changed');
     expect(r.found).toBeGreaterThanOrEqual(r.units - 1);
@@ -198,6 +212,36 @@ describe('updating a page from a new version', () => {
       'Spring meeting, March 2026',
       'This year’s goals',
     ]);
+  });
+
+  it('adds new bullets next to one of the same kind, in order, and leaves them out when nothing fits', () => {
+    const original = deck([['Plan', 'Alpha item', 'Beta item']]);
+    const updated = deck([['Plan', 'Alpha item', 'New one', 'New two', 'Beta item', 'New last']]);
+    const page = parseHtml('<h1>Plan</h1><div class="row"><span class="tick">✓</span> <b>Alpha</b> item</div><div class="row">Beta item</div>');
+    const r = updateFromVersion(page, original, updated);
+    expect(body(r.document)).toBe(
+      '<h1>Plan</h1><div class="row"><span class="tick">✓</span> <b>Alpha</b> item</div>' +
+        '<div class="row"><span class="tick">✓</span> <b>New one</b></div><div class="row"><span class="tick">✓</span> <b>New two</b></div>' +
+        '<div class="row">Beta item</div><div class="row">New last</div>',
+    );
+    // A new title-like piece with no other heading on the slide to copy: listed, not guessed.
+    const noTwin = updateFromVersion(parseHtml('<p>Plan</p><p>Alpha item</p>'), deck([['Plan', 'Alpha item']]), parseHtml('<section class="slide" data-slide="1"><h2>Plan</h2><h3>Sub</h3><ul><li>Alpha item</li></ul></section>'));
+    expect(noTwin.changes).toMatchObject([{ kind: 'added', status: 'not-placed', message: 'New text: no piece of the same kind was found next to it in the page' }]);
+  });
+
+  it('adds new text where it was picked, as a copy of the block there', () => {
+    const original = deck([['T', 'One']]);
+    const updated = deck([['T', 'One'], ['Other', 'Fresh']]);
+    const page = parseHtml('<article><p class="lead">One</p><aside><p>Page-only box</p></aside></article>');
+    let r = updateFromVersion(page, original, updated);
+    // No slide in the page to copy for the new one.
+    expect(r.changes.map((c) => c.status)).toEqual(['not-placed', 'not-placed']);
+    const point = insertionPointAt(page, page ? documentUnits(page).ix.text.text.indexOf('Page-only') : 0, 'before')!;
+    const decisions = Object.fromEntries(r.changes.map((c) => [c.key, { action: 'place' as const, point }]));
+    r = updateFromVersion(page, original, updated, { decisions });
+    expect(body(r.document)).toBe('<article><p class="lead">One</p><aside><p>Other</p><p>Fresh</p><p>Page-only box</p></aside></article>');
+    expect(r.changes.map((c) => c.message)).toEqual(['Added where you picked (before a p)', 'Added where you picked (before a p)']);
+    expect(r.problems).toEqual([]);
   });
 
   it('follows decisions and options: skip, apply anyway, report removals, minimum confidence', () => {
@@ -259,9 +303,9 @@ describe('Update from new version node', () => {
     const first = await evaluator.evaluate(graph, { files });
     const r = first.results;
     expect(r.update.status).toBe('ok');
-    expect(r.update.info).toMatchObject({ changes: 14, applied: 9, units: 24 });
-    expect(r.update.problems).toHaveLength(3);
-    expect(r.out.upstreamProblems?.map((p) => p.nodeId)).toEqual(['update', 'update', 'update']);
+    expect(r.update.info).toMatchObject({ changes: 14, applied: 13, units: 24 });
+    expect(r.update.problems).toHaveLength(1);
+    expect(r.out.upstreamProblems?.map((p) => p.nodeId)).toEqual(['update']);
     expect(r.out.outputs.html as string).toContain('Spring meeting, April 2026');
     expect(r.out.outputs.html as string).toContain("document.getElementById('year')");
     // A decision reruns the node, not the sources.
@@ -269,6 +313,6 @@ describe('Update from new version node', () => {
     graph.nodes[3] = node('update', 'update', { decisions: { [key]: { action: 'skip' } } });
     const second = await evaluator.evaluate(graph, { files });
     expect(second.ran.sort()).toEqual(['out', 'update']);
-    expect(second.results.update.problems).toHaveLength(2);
+    expect(second.results.update.problems).toBeUndefined();
   });
 });

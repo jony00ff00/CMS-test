@@ -72,6 +72,9 @@ export interface EditorState {
   library: SnippetLibrary;
   /** The library snippet open in the inspector (instead of the selected node). */
   openSnippetId?: string;
+  /** An "Update from new version" node's new text whose place is being picked in the preview. */
+  updatePick?: { nodeId: string; key: string; text: string };
+  setUpdatePick(pick?: { nodeId: string; key: string; text: string }): void;
 
   addNode(type: string, position?: { x: number; y: number }): string;
   removeNodes(ids: string[]): void;
@@ -472,6 +475,11 @@ export function createEditorStore(options: EditorOptions = {}) {
       if (selectedId !== id || openSnippetId || (selectedIds?.length ?? 0) > 1 || get().selectedGroupId) {
         set({ selectedId: id, selectedIds: undefined, openSnippetId: undefined, selectedGroupId: undefined });
       }
+      if (get().updatePick && get().updatePick!.nodeId !== id) set({ updatePick: undefined });
+    },
+
+    setUpdatePick(pick) {
+      set({ updatePick: pick });
     },
 
     changeSelection(added, removed) {

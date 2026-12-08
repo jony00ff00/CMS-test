@@ -1,9 +1,12 @@
 // Apply the differences between two versions of a document to a page made from the first one by hand.
 import type { Element, ElementContent, Nodes, Root, Text } from 'hast';
 import { buildTextIndex, locate, nodeAtPath, type TextIndex } from '../document';
-import { enclosingBlock, indexDocument } from '../doc-index';
+import { resolveAnchor } from '../anchors';
+import { enclosingBlock, indexDocument, type DocIndex } from '../doc-index';
+import type { InsertionPoint } from '../insert';
 import type { CmsDocument, Selection } from '../types';
-import { diffVersions, type Change } from './diff';
+import { clearOtherText, copyElement, fillText, hasKeptContent, insertNextTo, NEVER_REMOVE, ownBlock, slideContainer } from './add';
+import { diffVersions, type Change, type VersionDiff } from './diff';
 import { locateUnits, pageOffset, pageText, type Location, type PageText } from './locate';
 import { normalizeText } from './normalize';
 import { documentUnits, shorten, slideName, type Unit } from './units';
@@ -41,8 +44,10 @@ export interface UpdateChange {
 }
 
 export interface UpdateDecision {
-  /** skip: leave the page alone; apply: change it even at low confidence. */
-  action: 'skip' | 'apply';
+  /** skip: leave the page alone; apply: change it even at low confidence; place: add new text at `point`. */
+  action: 'skip' | 'apply' | 'place';
+  /** For `place`: where the new text goes (picked in the preview, next to a block of the page). */
+  point?: InsertionPoint;
 }
 
 export interface UpdateOptions {
@@ -60,6 +65,8 @@ export interface UpdateResult {
   changes: UpdateChange[];
   /** The original's units found in the page, as a selection of the page (for the "Recognised" view). */
   recognised: Selection;
+  /** The new text the page got (changed and added), as a selection of the result (for the "Changes" view). */
+  changed: Selection;
   /** How many of the original's units were found in the page. */
   found: number;
   units: number;
@@ -70,10 +77,6 @@ export interface UpdateResult {
 
 export const DEFAULT_MIN_CONFIDENCE = 0.8;
 
-/** Elements that are content of their own: a block holding one is never removed with its text. */
-const KEEP_TAGS = new Set(['img', 'picture', 'svg', 'video', 'audio', 'iframe', 'canvas', 'object', 'embed', 'input', 'select', 'textarea', 'button', 'script', 'style', 'template', 'math']);
-/** Never removed as a whole, even when the text in them goes. */
-const NEVER_REMOVE = new Set(['body', 'main', 'html']);
 
 interface TextEdit {
   start: number;
@@ -105,6 +108,8 @@ export function updateFromVersion(page: CmsDocument, original: CmsDocument, upda
 
   const edits: TextEdit[] = [];
   const removeBlocks: Element[] = [];
+  const added: { change: Extract<Change, { kind: 'added' }>; report: UpdateChange }[] = [];
+  const removedUnits = new Set<Unit>();
   const changes: UpdateChange[] = [];
   const warnings = [...diff.warnings];
   const ix = indexDocument(copy);
@@ -120,7 +125,9 @@ export function updateFromVersion(page: CmsDocument, original: CmsDocument, upda
       continue;
     }
     if (change.kind === 'added') {
+      // Placed below, once every removal is known (a new bullet never goes next to one that is going).
       changes.push({ ...base, status: 'not-placed', message: 'New text: not added to the page' });
+      added.push({ change, report: changes[changes.length - 1] });
       continue;
     }
     const loc = where.get(change.old);
@@ -139,6 +146,7 @@ export function updateFromVersion(page: CmsDocument, original: CmsDocument, upda
         changes.push({ ...base, ...found, status: 'skipped', message: 'Removed in the new version: left in the page (the node only reports removals)' });
         continue;
       }
+      removedUnits.add(change.old);
       const block = slideBlocks.get(change) ?? removableBlock(ix, text, loc);
       if (block) removeBlocks.push(block);
       else edits.push(removalEdit(text.raw, loc));
@@ -170,7 +178,15 @@ export function updateFromVersion(page: CmsDocument, original: CmsDocument, upda
     changes.push({ ...base, ...found, status: 'applied', message: loc.how === 'exact' ? 'Changed' : loc.how === 'moved' ? 'Changed (found elsewhere in the page)' : `Changed (found ${Math.round(loc.confidence * 100)}% sure)` });
   }
 
+  // New text: where it goes is worked out on the page as it was (paths and offsets), then added last.
+  const insertions = planAdditions({ ix, text, diff, units: a.units, where, removedUnits, minConfidence, decisions, added });
+  // Text first (by offsets), then new elements (next to elements, maybe one that goes: new text in its place), then removals.
   applyTextEdits(index, edits, warnings);
+  for (const ins of insertions) {
+    if (insertNextTo(tree, ins.target, ins.side, ins.nodes)) {
+      for (const { report, message } of ins.reports) Object.assign(report, { status: 'applied', message });
+    }
+  }
   removeElements(tree, removeBlocks);
 
   const found = located.filter(Boolean).length;
@@ -186,10 +202,26 @@ export function updateFromVersion(page: CmsDocument, original: CmsDocument, upda
       .map((l) => ({ match: { kind: 'text' as const, start: l.start, end: l.end }, text: text.raw.slice(l.start, l.end), status: l.how === 'fuzzy' ? 'fuzzy' : l.how === 'moved' ? 'moved' : 'exact', confidence: round(l.confidence) })),
     warnings: [],
   };
+  // Where the new text ended up, for the preview.
+  const newUnits = diff.changes
+    .filter((c, i): c is Extract<Change, { kind: 'changed' | 'added' }> => c.kind !== 'removed' && changes[i].status === 'applied')
+    .map((c) => c.new)
+    .sort((x, y) => x.index - y.index);
+  const after = pageText(buildTextIndex(tree).text);
+  const changed: Selection = {
+    kind: 'selection',
+    document: copy,
+    matches: locateUnits(after, newUnits)
+      .filter((l): l is Location => !!l)
+      .sort((x, y) => x.start - y.start)
+      .map((l) => ({ match: { kind: 'text' as const, start: l.start, end: l.end }, text: after.raw.slice(l.start, l.end), status: 'exact' as const })),
+    warnings: [],
+  };
   return {
     document: copy,
     changes,
     recognised,
+    changed,
     found,
     units: a.units.length,
     unchanged: diff.unchanged,
@@ -224,6 +256,205 @@ function withContext(s: string, start: number, end: number, lo: number, hi: numb
   const before = /(\S+\s*)$/.exec(s.slice(Math.max(lo, start - 40), start))?.[1] ?? '';
   const after = /^(\s*\S+)/.exec(s.slice(end, Math.min(hi, end + 40)))?.[1] ?? '';
   return before + s.slice(start, end) + after;
+}
+
+interface Insertion {
+  target: Element;
+  side: 'before' | 'after';
+  nodes: ElementContent[];
+  reports: { report: UpdateChange; message: string }[];
+}
+
+/**
+ * Where each piece of new text goes, and the element it becomes: a picked place; a copy of the page's element for the
+ * nearest piece of the same kind on its slide; for a new slide, a copy of a neighbouring slide's element.
+ */
+function planAdditions(ctx: {
+  ix: DocIndex;
+  text: PageText;
+  diff: VersionDiff;
+  units: Unit[];
+  where: Map<Unit, Location>;
+  removedUnits: Set<Unit>;
+  minConfidence: number;
+  decisions: Record<string, UpdateDecision>;
+  added: { change: Extract<Change, { kind: 'added' }>; report: UpdateChange }[];
+}): Insertion[] {
+  const { ix, text, units, where, removedUnits, minConfidence, decisions } = ctx;
+  const out: Insertion[] = [];
+  const group = (target: Element, side: 'before' | 'after') => {
+    let g = out.find((x) => x.target === target && x.side === side);
+    if (!g) out.push((g = { target, side, nodes: [], reports: [] }));
+    return g;
+  };
+  const kept = (u: Unit) => {
+    const l = where.get(u);
+    return l && l.confidence >= minConfidence && !removedUnits.has(u) ? l : undefined;
+  };
+  // Next to a piece that goes is fine too: the new text then takes its place.
+  const usable = (u: Unit) => {
+    const l = where.get(u);
+    return l && l.confidence >= minConfidence ? l : undefined;
+  };
+  const sameSlide = (u: Unit, n: number | undefined) => u.slide?.number === n;
+  const quote = (u: Unit) => `“${shorten(u.text, 30)}”`;
+
+  const newSlides = new Map<number, typeof ctx.added>();
+  for (const item of ctx.added) {
+    const { change, report } = item;
+    const unit = change.new;
+    const decision = decisions[change.key];
+    // A place picked by hand: a copy of the block there.
+    if (decision?.action === 'place' && decision.point) {
+      const r = resolveAnchor(ix, decision.point.anchor);
+      // A point inside text (at the cursor) means after the block it is in.
+      const block = r.match?.kind === 'text' ? enclosingBlock(ix, r.match.end > r.match.start ? r.match.end - 1 : r.match.start) : r.match;
+      const el = block ? nodeAtPath(ix.doc.tree, [...block.parent, block.start]) : undefined;
+      if (el?.type === 'element' && r.status !== 'failed') {
+        const node = copyElement(el);
+        fillText(node, unit.text);
+        const side = r.match?.kind === 'nodes' && (decision.point.place === 'before' || decision.point.place === 'start') ? 'before' : 'after';
+        const g = group(el, side);
+        g.nodes.push(node);
+        g.reports.push({ report, message: `Added where you picked (${side} a ${el.tagName})` });
+      } else report.message = 'The place you picked is gone: pick it again';
+      continue;
+    }
+    if (change.slideAdded && unit.slide) {
+      const list = newSlides.get(unit.slide.number) ?? [];
+      list.push(item);
+      newSlides.set(unit.slide.number, list);
+      continue;
+    }
+    // Next to the nearest piece of the same kind on the slide: the one before it, else the one after it.
+    const slideNo = (change.after ?? change.before)?.slide?.number;
+    const like = (u: Unit) => u.tag === unit.tag && u.part === unit.part;
+    const from = change.after ? change.after.index : change.before ? change.before.index - 1 : -1;
+    let anchor: { unit: Unit; side: 'before' | 'after' } | undefined;
+    for (let i = from; i >= 0 && sameSlide(units[i], slideNo); i--) {
+      if (usable(units[i])) {
+        if (like(units[i])) anchor = { unit: units[i], side: 'after' };
+        break;
+      }
+    }
+    if (!anchor) {
+      for (let i = from + 1; i < units.length && sameSlide(units[i], slideNo); i++) {
+        if (usable(units[i])) {
+          if (like(units[i])) anchor = { unit: units[i], side: 'before' };
+          break;
+        }
+      }
+    }
+    if (!anchor) {
+      // The nearest piece of the same kind on the slide (or close by, in a document without slides).
+      let best: { unit: Unit; d: number } | undefined;
+      for (const u of units) {
+        if (!sameSlide(u, slideNo) || !like(u) || !kept(u)) continue;
+        const d = Math.abs(u.index - from - 0.5);
+        if (slideNo === undefined && d > 3) continue;
+        if (!best || d < best.d) best = { unit: u, d };
+      }
+      if (best) anchor = { unit: best.unit, side: best.unit.index <= from ? 'after' : 'before' };
+    }
+    const path = anchor && ownBlock(ix, text, usable(anchor.unit)!, true);
+    const el = path && nodeAtPath(ix.doc.tree, path);
+    if (!anchor || el?.type !== 'element') {
+      report.message = anchor
+        ? `New text: the page has no element of its own for ${quote(anchor.unit)} to copy`
+        : 'New text: no piece of the same kind was found next to it in the page';
+      continue;
+    }
+    const node = copyElement(el);
+    fillText(node, unit.text);
+    const g = group(el, anchor.side);
+    // Several new pieces before the same element keep their order; after it, each goes after the last one.
+    g.nodes.push(node);
+    const replaces = removedUnits.has(anchor.unit);
+    g.reports.push({ report, message: `Added (a copy of the page’s ${el.tagName} ${replaces ? 'in place of' : anchor.side} ${quote(anchor.unit)})` });
+  }
+
+  // New slides: a copy of a neighbouring slide's element, its pieces filled in order by kind.
+  if (newSlides.size) {
+    const bySlide = new Map<number, Location[]>();
+    for (const u of units) {
+      const l = where.get(u);
+      if (l && u.slide) bySlide.set(u.slide.number, [...(bySlide.get(u.slide.number) ?? []), l]);
+    }
+    const allLocs = [...where.values()];
+    const containers = new Map<number, number[] | undefined>();
+    const containerOf = (n: number) => {
+      if (!containers.has(n)) {
+        const locs = bySlide.get(n) ?? [];
+        containers.set(n, slideContainer(ix, text, locs, allLocs.filter((l) => !locs.includes(l))));
+      }
+      return containers.get(n);
+    };
+    const pairs = ctx.diff.slides.filter((p) => p.new).sort((x, y) => x.new!.number - y.new!.number);
+    for (const [number, items] of newSlides) {
+      const at = pairs.findIndex((p) => p.new!.number === number);
+      let template: { old: number; side: 'before' | 'after' } | undefined;
+      for (let i = at - 1; i >= 0 && !template; i--) if (pairs[i].old && containerOf(pairs[i].old!.number)) template = { old: pairs[i].old!.number, side: 'after' };
+      for (let i = at + 1; i < pairs.length && !template; i++) if (pairs[i].old && containerOf(pairs[i].old!.number)) template = { old: pairs[i].old!.number, side: 'before' };
+      const made = template && copySlide(ix, text, containerOf(template.old)!, units.filter((u) => u.slide?.number === template!.old && kept(u)), where, items.map((x) => x.change.new));
+      if (!template || !made) {
+        for (const { report } of items) report.message = 'New slide: no neighbouring slide was found in the page to copy';
+        continue;
+      }
+      const g = group(made.target, template.side);
+      g.nodes.push(made.node);
+      for (const { change, report } of items) {
+        if (made.filled.has(change.new)) g.reports.push({ report, message: `Added with its slide (a copy of slide ${template.old}’s ${made.target.tagName})` });
+        else report.message = 'New slide: the copied slide had no element for this kind of text';
+      }
+    }
+  }
+  return out;
+}
+
+/** A copy of a slide's element in the page, its pieces' elements refilled with a new slide's text. */
+function copySlide(ix: DocIndex, text: PageText, container: number[], templateUnits: Unit[], where: Map<Unit, Location>, fresh: Unit[]) {
+  const target = nodeAtPath(ix.doc.tree, container);
+  if (target?.type !== 'element') return undefined;
+  const node = copyElement(target);
+  const at = (path: number[]) => {
+    let n: Element | undefined = node;
+    for (const i of path) n = n?.children[i]?.type === 'element' ? (n.children[i] as Element) : undefined;
+    return n;
+  };
+  // The copy's element for each piece of the template slide (found before anything in the copy changes).
+  const slots: { unit: Unit; el: Element; used: boolean }[] = [];
+  for (const u of templateUnits) {
+    const p = ownBlock(ix, text, where.get(u)!, true);
+    if (!p || p.length <= container.length || !container.every((v, i) => p[i] === v)) continue;
+    const el = at(p.slice(container.length));
+    if (el && !slots.some((s) => s.el === el)) slots.push({ unit: u, el, used: false });
+  }
+  if (!slots.length) return undefined;
+  const filled = new Map<Unit, Element>();
+  const lastOfKind = new Map<string, Element>();
+  for (const u of fresh) {
+    const kind = `${u.part}:${u.tag}`;
+    const slot = slots.find((s) => !s.used && `${s.unit.part}:${s.unit.tag}` === kind) ?? slots.find((s) => !s.used && s.unit.part === u.part && u.part !== 'title');
+    if (slot) {
+      slot.used = true;
+      fillText(slot.el, u.text);
+      filled.set(u, slot.el);
+      lastOfKind.set(kind, slot.el);
+      continue;
+    }
+    // More pieces of a kind than the template slide had: a copy of the last one.
+    const last = lastOfKind.get(kind);
+    if (!last) continue;
+    const extra = copyElement(last);
+    fillText(extra, u.text);
+    insertNextTo({ type: 'root', children: [node] }, last, 'after', [extra]);
+    filled.set(u, extra);
+    lastOfKind.set(kind, extra);
+  }
+  const keep = new Set(filled.values());
+  for (const s of slots) if (!s.used) s.el.children = [];
+  clearOtherText(node, keep);
+  return filled.size ? { node, target, filled: new Set(filled.keys()) } : undefined;
 }
 
 /** For each slide removed as a whole and found completely in the page: the element holding exactly its text. */
@@ -271,27 +502,10 @@ function removedSlideBlocks(
 }
 
 /** The block to remove with a unit's text: the largest element around it that holds nothing else. */
-function removableBlock(ix: ReturnType<typeof indexDocument>, text: PageText, loc: Location): Element | undefined {
-  const block = enclosingBlock(ix, loc.start);
-  if (!block) return undefined;
-  let path = [...block.parent, block.start];
-  const unitNorm = loc.unit.norm.text;
-  const holdsOnly = (p: number[]) => {
-    const node = nodeAtPath(ix.doc.tree, p);
-    if (node?.type !== 'element' || NEVER_REMOVE.has(node.tagName) || hasKeptContent(node)) return false;
-    const r = ix.ranges.get(p.join('.'));
-    if (!r || r.start > loc.start || r.end < loc.end) return false;
-    const own = normalizeText(text.raw.slice(r.start, r.end)).text;
-    return own === unitNorm || (loc.how === 'fuzzy' && own === normalizeText(text.raw.slice(loc.start, loc.end)).text);
-  };
-  if (!holdsOnly(path)) return undefined;
-  while (path.length > 1 && holdsOnly(path.slice(0, -1))) path = path.slice(0, -1);
-  return nodeAtPath(ix.doc.tree, path) as Element;
-}
-
-function hasKeptContent(node: Nodes): boolean {
-  if (node.type !== 'element' && node.type !== 'root') return false;
-  return node.children.some((c) => c.type === 'element' && (KEEP_TAGS.has(c.tagName) || hasKeptContent(c)));
+function removableBlock(ix: DocIndex, text: PageText, loc: Location): Element | undefined {
+  const path = ownBlock(ix, text, loc);
+  const el = path && nodeAtPath(ix.doc.tree, path);
+  return el?.type === 'element' ? el : undefined;
 }
 
 /** Remove a unit's text from inside a block, with one space next to it. */

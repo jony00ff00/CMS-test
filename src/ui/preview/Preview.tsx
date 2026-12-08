@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
   buildInsertion, caretTarget, createAnchor, elementMatch, enclosingBlock, highlightSelection, HIGHLIGHT_CSS, imagesOf, imageWithFrame, indexDocument, INSERT_MARKER_CSS,
-  insertionPointAt, markInsertionPoint, rangeOf, serialize, type CmsDocument, type InsertWhere, type Match, type ObjectNodeConfig,
+  insertionPointAt, markInsertionPoint, rangeOf, serialize, type CmsDocument, type InsertWhere, type Match, type ObjectNodeConfig, type UpdateNodeConfig,
   type InsertionPoint, type PointValue, type Selection, type SelectorConfig, type SelectorNodeConfig, outputVariant, parseHtml, withPlace } from '../../engine';
 import { VariantPicker } from '../variants';
 import { editorStore, useEditor, type EditorState } from '../../store/editor-store';
@@ -52,7 +52,10 @@ const OBJECT_VIEWS = ['Where it goes', 'Result'];
 const OBJECT_CONTENT_VIEWS = ['Where it goes', 'Content', 'Result'];
 const EXTRACTOR_VIEWS = ['Pick', 'Kept'];
 /** Update from new version: its result, and what it recognised of the original in the page. */
-const UPDATE_VIEWS = ['Result', 'Recognised'];
+const UPDATE_VIEWS = ['Result', 'Changes', 'Recognised'];
+/** Picking a place for new text: the marker starts nowhere. */
+const NO_POINT: InsertWhere = { mode: 'point', point: undefined };
+const decisionWheres = new WeakMap<object, InsertWhere>();
 
 /** What comes into a node's input, for the preview: a document, a selection (highlighted) or HTML. */
 function incoming(s: EditorState, nodeId: string, port: string) {
@@ -182,6 +185,35 @@ function previewSource(s: EditorState, view: string | undefined): PreviewSource 
   if (selected?.type === 'update') {
     const result = s.results[selected.id];
     const ok = result?.status === 'ok';
+    const pick = s.updatePick?.nodeId === selected.id ? s.updatePick : undefined;
+    if (pick && ok) {
+      // Picking where new text goes: the result page, a click next to one of its blocks.
+      const decision = (selected.config as UpdateNodeConfig).decisions?.[pick.key];
+      let where = NO_POINT;
+      if (decision?.point) {
+        where = decisionWheres.get(decision) ?? { mode: 'point', point: decision.point };
+        decisionWheres.set(decision, where);
+      }
+      return {
+        label: `Click where “${pick.text.length > 40 ? `${pick.text.slice(0, 39)}…` : pick.text}” should go`,
+        doc: result.outputs.document as CmsDocument,
+        insert: { nodeId: selected.id, where, block: true },
+        insertNodeId: selected.id,
+        message: undefined,
+      };
+    }
+    if (view === 'Changes') {
+      const selection = ok ? (result.outputs.changed as Selection) : undefined;
+      const count = selection?.matches.length ?? 0;
+      return {
+        label: `Result of ${nodeLabel(selected)} · ${count} changed or new piece${count === 1 ? '' : 's'} of text highlighted`,
+        doc: selection?.document,
+        from: { nodeId: selected.id, port: 'document' },
+        selection,
+        views: UPDATE_VIEWS,
+        message: result?.message ?? (selection ? undefined : 'Waiting…'),
+      };
+    }
     if (view === 'Recognised') {
       const page = inputOf(s, selected.id, 'page');
       const selection = ok ? (result.outputs.recognised as Selection) : undefined;
@@ -353,6 +385,13 @@ export function Preview({ width, onWidthChange, onDetachedChange, minimised, onM
     if (!point) return;
     const state = editorStore.getState();
     const target = state.graph.nodes.find((n) => n.id === source.insert!.nodeId);
+    if (target?.type === 'update') {
+      const pick = state.updatePick;
+      if (!pick) return;
+      state.updateConfig<UpdateNodeConfig>(target.id, (c) => ({ ...c, decisions: { ...c.decisions, [pick.key]: { action: 'place', point } } }));
+      state.setUpdatePick(undefined);
+      return;
+    }
     if (target?.type === 'object') state.updateConfig<ObjectNodeConfig>(target.id, (c) => ({ ...c, point }));
     else state.updateConfig<SelectorNodeConfig>(source.insert.nodeId, (c) => ({ ...c, mode: 'point', point }) as SelectorNodeConfig);
   };

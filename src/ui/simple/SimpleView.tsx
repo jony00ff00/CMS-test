@@ -2,7 +2,7 @@
 // pages that come out (preview and download). Every change goes into the graph, so the node editor shows it too.
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { progressOf, type SimpleStep } from '../../simple/model';
-import { startOneDocument, startTextIntoCode } from '../../simple/edit';
+import { startOneDocument, startTextIntoCode, startUpdateFromVersion } from '../../simple/edit';
 import { editorStore, useEditor } from '../../store/editor-store';
 import { ExampleButtons } from '../canvas/Canvas';
 import { ProjectToolbar } from '../canvas/ProjectToolbar';
@@ -153,6 +153,7 @@ function Step({ n, step, title, hint, children }: { n: number; step: SimpleStep;
 function StartFrom() {
   const [code, setCode] = useState<File>();
   const [text, setText] = useState<File>();
+  const [versions, setVersions] = useState<{ page?: File; original?: File; updated?: File }>({});
   const notify = (t: string) => editorStore.getState().notify('error', t);
 
   const one = async (file: File | undefined) => {
@@ -168,6 +169,15 @@ function StartFrom() {
     if (!c || c.name.match(/\.(docx|pptx|json)$/i)) return notify('The page code must be an .html file.');
     if (!t) return notify(`${text.name} is not a document this editor reads (.html, .docx, .pptx or .json).`);
     editorStore.getState().applyGraph(startTextIntoCode(c, t), [c, t]);
+  };
+
+  const three = async () => {
+    const { page, original, updated } = versions;
+    if (!page || !original || !updated) return;
+    const [p, o, u] = await Promise.all([readDocument(page), readDocument(original), readDocument(updated)]);
+    if (!p || p.name.match(/\.(docx|pptx|json)$/i)) return notify('The page must be an .html file.');
+    if (!o || !u) return notify('Both versions must be documents this editor reads (.pptx, .docx, .html or .json).');
+    editorStore.getState().applyGraph(startUpdateFromVersion(p, o, u), [p, o, u]);
   };
 
   return (
@@ -194,6 +204,25 @@ function StartFrom() {
             <input type="file" aria-label="Text" accept=".docx,.html,.htm,.pptx,.json" onChange={(e) => setText(e.target.files?.[0])} />
           </label>
           <button type="button" className="primary" disabled={!code || !text} onClick={() => void two()}>
+            Start
+          </button>
+        </section>
+        <section className="start-card">
+          <h3>Update a page from a new version</h3>
+          <p className="muted">A page made by hand from a deck (or a Word file), and that document’s new version: the page gets the same changes.</p>
+          <label className="file-row">
+            <span>Page made by hand (.html)</span>
+            <input type="file" aria-label="Page made by hand" accept=".html,.htm" onChange={(e) => setVersions((v) => ({ ...v, page: e.target.files?.[0] }))} />
+          </label>
+          <label className="file-row">
+            <span>Original (.pptx, .docx, …)</span>
+            <input type="file" aria-label="Original version" accept=".pptx,.docx,.html,.htm,.json" onChange={(e) => setVersions((v) => ({ ...v, original: e.target.files?.[0] }))} />
+          </label>
+          <label className="file-row">
+            <span>New version</span>
+            <input type="file" aria-label="New version" accept=".pptx,.docx,.html,.htm,.json" onChange={(e) => setVersions((v) => ({ ...v, updated: e.target.files?.[0] }))} />
+          </label>
+          <button type="button" className="primary" disabled={!versions.page || !versions.original || !versions.updated} onClick={() => void three()}>
             Start
           </button>
         </section>

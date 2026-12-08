@@ -23,7 +23,7 @@ export const updateNode: NodeDefinition<UpdateNodeConfig> = {
     const r = updateFromVersion(inputs.page as CmsDocument, inputs.original as CmsDocument, inputs.updated as CmsDocument, config);
     const applied = r.changes.filter((c) => c.status === 'applied').length;
     return {
-      outputs: { document: r.document, report: r.changes, recognised: r.recognised },
+      outputs: { document: r.document, report: r.changes, recognised: r.recognised, changed: r.changed },
       warnings: r.warnings,
       problems: r.problems,
       info: { changes: r.changes.length, applied, found: r.found, units: r.units, unchanged: r.unchanged },

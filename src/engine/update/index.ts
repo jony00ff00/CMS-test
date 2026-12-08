@@ -3,4 +3,5 @@ export * from './normalize';
 export * from './units';
 export * from './diff';
 export * from './locate';
+export * from './add';
 export * from './apply';

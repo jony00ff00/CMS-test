@@ -149,17 +149,26 @@ Snippet nodes wrap or add to those parts, and Output previews or exports the res
   (Fenwick tree), single out-of-order hits as `moved` (0.9), then the rest between their located neighbours: the same
   text (first one, 0.85 when several) or `fuzzyFind` (≥ 0.55 confidence, half the words shared; `alignText` maps
   offsets); `pageOffset` maps a unit offset into the page. `apply.ts`: `updateFromVersion(page, original, updated,
-  { includeNotes, minConfidence (0.8), removed: remove | report, decisions: { [key]: skip | apply } })` works on a copy:
+  { includeNotes, minConfidence (0.8), removed: remove | report, decisions: { [key]: skip | apply | place (+ point) } })`
+  works on a copy (text edits, then insertions, then removals):
   changed → only the changed words are replaced in the text nodes (inline markup around them stays; for a close match
   the words around each change must agree, else `conflict`); removed → the largest block holding only that text, else
   the text and one space; a removed slide found completely → the element holding exactly its text (e.g. its
-  `<section>`); added → `not-placed` (a problem: placing new text is the next phase). Statuses `applied`, `not-found`,
-  `low-confidence`, `conflict`, `not-placed` (problems; an added slide is one problem), `not-in-page`, `skipped`. Warns when
-  under 30% of the original was found. Returns `changes` (`UpdateChange`), `recognised` (a Selection of the page, for
-  the preview), `found` / `units`. Node `update` (`nodes/update.ts`): inputs `page`, `original`, `updated`
-  (documents); outputs `document` plus `report` and `recognised` (not ports); info `changes`, `applied`, `found`,
-  `units`, `unchanged`. Fixtures `update-original.pptx`, `update-updated.pptx`, `update-page.html` (`UPDATE_DECK_*`,
-  `updatePageHtml` in `samples.ts`); tests `tests/engine/update.test.ts`, `tests/e2e/update-node.spec.ts`.
+  `<section>`); added (U4, `add.ts`) → a copy of the page's own element for a neighbouring unit (`ownBlock`: the largest
+  element holding only its text, not sectioning elements; `copyElement` drops ids; `fillText` keeps decorative text such
+  as ✓, puts the text in the first real text node, clears the rest, prunes empty inline elements), after the unit before
+  it (removed units count: the new text takes their place), else before the one after, else the nearest of the same
+  kind on the slide (other documents: within 3 units); an added slide → a copy of the neighbouring slide's container
+  (`slideContainer`), its slots filled by part and tag in order (the last copied for extra lines, unused ones cleared);
+  a `place` decision → a copy of the block at the picked point (`resolveAnchor`; inside text: after its block), else
+  "The place you picked is gone". Nothing to copy → `not-placed`. Statuses `applied`, `not-found`, `low-confidence`,
+  `conflict`, `not-placed` (problems; an added slide is one problem), `not-in-page`, `skipped`. Warns when under 30% of
+  the original was found. Returns `changes` (`UpdateChange`), `recognised` (a Selection of the page, for the
+  preview), `changed` (a Selection of the result: the new text of applied changes), `found` / `units`. Node `update`
+  (`nodes/update.ts`): inputs `page`, `original`, `updated` (documents); outputs `document` plus `report`,
+  `recognised` and `changed` (not ports); info `changes`, `applied`, `found`, `units`, `unchanged`. Fixtures `update-original.pptx`, `update-updated.pptx`, `update-page.html` (`UPDATE_DECK_*`,
+  `updatePageHtml` in `samples.ts`); tests `tests/engine/update.test.ts`, `tests/e2e/update-node.spec.ts` (node editor
+  with Move, and the Simple view flow with the new baseline).
 - `library.ts`: `SnippetLibrary` (id → versions, oldest first). `addVersion` numbers versions; saved versions
   never change. `refStatus` (outdated / missing), `carryParams` (keep values that still fit), `validateSnippet`,
   `snippetIdFor`. The seed snippets (callout, details, highlight, tooltip, code-block) are content, so they live
@@ -381,11 +390,22 @@ Snippet nodes wrap or add to those parts, and Output previews or exports the res
   `PUT_FOR_SELECTION`), "Content" (kind) + `ContentFields` (`onFile` for items' uploads: `chooseItemMediaFile`), "Match
   by match"; `ItemsEditor` (name, Where (`SourceFields` from `FillTemplateEditor.tsx`), Put it, content). Palette: the
   main nodes, then "Advanced" (Extractor, Connector).
-- Update from new version selected: preview views "Result" and "Recognised" (its Page with the original's units it found
-  highlighted, `outputs.recognised`). Inspector `UpdateEditor.tsx`: how sure before changing (70 / 80 / 90% / only the
-  same text), removed text (remove / only list), speaker notes, and "Changes" grouped by slide (old text with the changed
-  words in `<del>` / `<ins>`, status, message; Skip / Apply anyway / Leave out write `decisions`, Undo). Colour pink
-  (`--node-update`). Simple view roles: "Page (made by hand)", "Original version (…)", "New version (…)".
+- Update from new version selected: preview views "Result", "Changes" (the result with `outputs.changed` highlighted)
+  and "Recognised" (its Page with the original's units it found highlighted, `outputs.recognised`). Inspector
+  `UpdateEditor.tsx`: how sure before changing (70 / 80 / 90% / only the same text), removed text (remove / only list),
+  speaker notes, and `UpdateReport` ("Changes" grouped by slide: old text with the changed words in `<del>` / `<ins>`,
+  status, message; Skip / Apply anyway / Leave out write `decisions`, Undo; new text has "Pick a place" / "Move": store
+  `updatePick` { nodeId, key, text } (`setUpdatePick`, cleared when another node is selected) makes the preview show the
+  result with the marker (block places only); a click → "Point here" → `placeInsertion` writes `{ action: 'place',
+  point }`; "Pick again", "Undo place"). Colour pink (`--node-update`). Canvas button "Update a page" opens
+  `examples/update-from-deck.node-cms.json`.
+- Simple view and the update (U6): roles "Page (made by hand)", "Original version (…)", "New version (…)";
+  `describeProject` → `update` (`UpdateSummary`: changes, decisions, applied, problems, found / units, pages after it);
+  `UpdateChanges.tsx` at the top of the Additions step ("Changes from the new version": `UpdateReport`, decisions via
+  `setUpdateDecision`; Pick a place uses `Picking.updateKey` on the page preview; "Make this the new baseline", off while
+  there are problems: the result is serialized (full page, assets inlined) into a new file, `makeNewBaseline` makes it the
+  page's file and the new version's settings the original's, decisions cleared). Start from: "Update a page from a new
+  version" (three files, `startUpdateFromVersion`: three sources → update → strict Output).
 - An image clicked in the preview (the bridge posts `image` with its number among the page's `<img>`s, outside
   `data-cms-preview`, and its alt) → "Selected image" (with "With its figure / link" when it has one): "Create
   selector from image" / "Add to <selector>" (`imageMatch` in `Preview.tsx`). Not while picking a point or showing an
@@ -455,6 +475,10 @@ Snippet nodes wrap or add to those parts, and Output previews or exports the res
   muted) → `static` (no variant) and `interactive` (variant `interactive`). Variant settings are written with
   `variantDifference`. Pictures and WebM videos are drawn by `scripts/make-example-media.py` (Pillow + ffmpeg, VP9).
   A note. `tests/engine/example-two-outputs.test.ts`, `tests/e2e/two-outputs.spec.ts`.
+- `update-from-deck.node-cms.json` (`npm run example:update`, `scripts/make-example-update.ts`, deck written by
+  `scripts/update-deck.ts` with pptxgenjs, as for the fixtures): `update/garden-club-page.html` + March / April decks →
+  "Update the page" → strict Output "Updated page" (13 of 14 applied, the reworded line a problem); a note.
+  `tests/engine/example-update.test.ts` (and that the committed file is up to date), `tests/simple/update.test.ts`.
 - e2e helpers in `tests/e2e/canvas.spec.ts`: `connect(page, from, port, to, port)` drags between handles;
   call `fitView` first (it waits for the view to stop moving). The Playwright viewport is 1920×1080 (at 1440 the
   canvas between the three sidebars is too narrow for reliable drags between handles).
@@ -532,9 +556,9 @@ another document (wrap, source styles, heading levels, Content view, "Two docume
 connections, multi-selection, groups (G1–G5: group / name / colour / move as one, collapse, Groups list, duplicate),
 image selection (Images mode, click an image in the preview), notes on the canvas, page variants, Fill template node,
 problems (expectations), Replace node, Object text and Object without a Point, Position node, one Insert node (Object, Replace and Position merged; several items), groups above other nodes, trusted HTML code, Replace inside / match by match, scrolly examples (combined, and from the text alone), "Two outputs" example (static and interactive pages from one
-Word file; the JSON example button was removed), examples rebuilt on Fill template and page variants + Insert items, the scrolly example's static page, the Simple view (documents · additions · pages without nodes, Start from), Update from new version U1–U3
-(a hand-made page updated from two versions of its source: units, diff, locate, apply changed / removed; next: U4
-added text and slides, U5 pick a place / richer review, U6 Simple view flow and "new baseline", U7 example). Ideas for later: merge node, subgraphs, evaluation in a Web Worker,
+Word file; the JSON example button was removed), examples rebuilt on Fill template and page variants + Insert items, the scrolly example's static page, the Simple view (documents · additions · pages without nodes, Start from), Update from new version U1–U7
+(a hand-made page updated from two versions of its source: units, diff, locate, apply changed / removed, added text and
+slides copied from the page's own elements, pick a place, Changes view, Simple view flow with "new baseline", example). Ideas for later: merge node, subgraphs, evaluation in a Web Worker,
 dark mode, rich-text JSON formats (ProseMirror, Portable Text).
 
 ## Deployment

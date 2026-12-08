@@ -8,6 +8,7 @@ import {
 import { describePoint, type Addition, type AdditionKind, type AdditionUse, type ProjectSummary } from '../../simple/model';
 import { editorStore, useEditor } from '../../store/editor-store';
 import { pageDocument, readMedia, StatusDot, useFileUrl, useSimple } from './shared';
+import { UpdateChanges } from './UpdateChanges';
 
 const KIND_ICONS: Record<AdditionKind, string> = {
   image: '🖼',
@@ -27,7 +28,8 @@ export function AdditionsStep({ summary }: { summary: ProjectSummary }) {
   const canAdd = summary.pages.length > 0;
   return (
     <>
-      {summary.additions.length === 0 && <p className="simple-empty">Nothing is added yet: the pages show the documents as they are.</p>}
+      {summary.update && <UpdateChanges update={summary.update} summary={summary} />}
+      {summary.additions.length === 0 && !summary.update && <p className="simple-empty">Nothing is added yet: the pages show the documents as they are.</p>}
       <ul className="simple-list">
         {summary.additions.map((a) => (
           <AdditionRow key={a.key} addition={a} summary={summary} />
