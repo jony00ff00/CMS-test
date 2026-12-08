@@ -1,6 +1,11 @@
 import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from 'react';
-import { askAssistant, connectionHelp, DEFAULT_SETTINGS, listModels, LOCAL_SERVERS, type AssistantSettings } from '../../assistant/client';
+import { checkPlan, type PlanCheck } from '../../assistant/check';
+import {
+  askAssistant, connectionHelp, DEFAULT_CONTEXT_TOKENS, DEFAULT_SETTINGS, describeProject, isLocalAddress, listModels, LOCAL_SERVERS, type AssistantSettings,
+} from '../../assistant/client';
+import { CHARS_PER_TOKEN } from '../../assistant/inventory';
 import { planGraph, type AssistantPlan, type PlanStep } from '../../assistant/plan';
+import type { RequestFinding } from '../../assistant/request';
 import type { ChatMessage } from '../../assistant/prompt';
 import { nodeRegistry } from '../../engine';
 import { editorStore } from '../../store/editor-store';
@@ -15,8 +20,19 @@ interface Entry {
   steps?: PlanStep[];
   attempts?: number;
   error?: string;
-  status: 'asking' | 'proposed' | 'applied' | 'discarded' | 'answered' | 'failed';
+  /** The run before it was offered: whether it can be recommended, and why. */
+  check?: PlanCheck;
+  /** Names in the request the project does not have. */
+  requestFindings?: RequestFinding[];
+  status: 'asking' | 'checking' | 'proposed' | 'applied' | 'discarded' | 'answered' | 'failed';
 }
+
+const CONTEXT_SIZES = [8_000, 16_000, 32_000, 64_000, 128_000];
+const VERDICT_TEXT: Record<PlanCheck['verdict'], string> = {
+  ready: 'Checked: ready to apply',
+  'needs-you': 'Checked: works once you do what is listed',
+  'not-recommended': 'Not recommended: the plan does not work',
+};
 
 function loadSettings(): AssistantSettings {
   try {
@@ -35,10 +51,16 @@ function saveSettings(s: AssistantSettings) {
   }
 }
 
-const context = () => {
+const context = (settings?: AssistantSettings) => {
   const s = editorStore.getState();
-  return { registry: nodeRegistry, graph: s.graph, files: s.files, library: s.library, selectedId: s.selectedId };
+  return {
+    registry: nodeRegistry, graph: s.graph, files: s.files, library: s.library, selectedId: s.selectedId,
+    results: s.baseResults, contextTokens: settings?.contextTokens ?? DEFAULT_CONTEXT_TOKENS,
+  };
 };
+
+/** Whether a plan may be applied: checked and not found wrong (or, unchecked, with every step possible). */
+const canApply = (e: Entry) => (e.check ? e.check.verdict !== 'not-recommended' : !e.steps?.some((s) => s.error));
 
 /**
  * Asks a language model on the person's own computer to add, connect and set up nodes. Its plan is shown first;
@@ -53,6 +75,9 @@ export function AssistantPanel() {
   const [input, setInput] = useState('');
   const [entries, setEntries] = useState<Entry[]>([]);
   const [autoApply, setAutoApply] = useState(false);
+  /** A request waiting for the person to agree to send the project's contents to a server not on this computer. */
+  const [remoteAsk, setRemoteAsk] = useState<string>();
+  const [seen, setSeen] = useState<{ text: string; tokens: number }>();
   const history = useRef<ChatMessage[]>([]);
   const abort = useRef<AbortController | undefined>(undefined);
   const nextId = useRef(1);
@@ -83,32 +108,61 @@ export function AssistantPanel() {
     }
   };
 
-  const apply = (entry: Entry) => {
+  const apply = async (entry: Entry) => {
     if (!entry.plan) return;
-    // Against the graph as it is now (it may have changed since the plan was made).
-    const planned = planGraph(editorStore.getState().graph, entry.plan, context());
+    // Against the graph as it is now (it may have changed since the plan was made), checked again.
+    const ctx = context(settings);
+    const planned = planGraph(ctx.graph, entry.plan, ctx);
+    update(entry.id, { status: 'checking' });
+    const check = await checkPlan(ctx.graph, planned, { files: ctx.files });
+    if (editorStore.getState().graph !== ctx.graph) {
+      update(entry.id, { status: 'proposed', error: 'The project changed while the plan was checked: apply it again' });
+      return;
+    }
+    if (check.verdict === 'not-recommended') {
+      update(entry.id, { status: 'proposed', check, steps: planned.steps, error: 'The project changed since the plan was made, and it no longer works' });
+      return;
+    }
     editorStore.getState().applyPlan(planned.graph, planned.added.at(-1));
-    update(entry.id, { status: 'applied', steps: planned.steps });
+    update(entry.id, { status: 'applied', steps: planned.steps, check, error: undefined });
   };
 
-  const ask = async (e?: FormEvent) => {
+  const showSeen = async () => {
+    const { contents } = await describeProject(context(settings));
+    setSeen({ text: contents, tokens: Math.round(contents.length / CHARS_PER_TOKEN) });
+  };
+
+  const ask = async (e?: FormEvent, agreed = false) => {
     e?.preventDefault();
-    const request = input.trim();
+    const request = (agreed ? remoteAsk : input)?.trim();
     if (!request || busy) return;
+    // The project's contents only go to a server elsewhere when the person agrees (once per address).
+    const address = settings.baseUrl.trim();
+    if (!agreed && !isLocalAddress(address) && !settings.allowedRemote?.includes(address)) {
+      setRemoteAsk(request);
+      return;
+    }
+    if (agreed) {
+      change({ allowedRemote: [...(settings.allowedRemote ?? []), address] });
+      setRemoteAsk(undefined);
+    }
     const id = nextId.current++;
     setEntries((list) => [...list, { id, request, status: 'asking' }]);
     setInput('');
     setShowSettings(false);
     abort.current = new AbortController();
     try {
-      const turn = await askAssistant(settings, request, history.current, context(), { signal: abort.current.signal });
+      const turn = await askAssistant(settings, request, history.current, context(settings), { signal: abort.current.signal });
       history.current = turn.history;
       const entry: Entry = {
         id, request, reply: turn.plan.reply, plan: turn.plan, steps: turn.planned.steps, attempts: turn.attempts,
+        ...(turn.check && { check: turn.check }),
+        ...(turn.requestFindings.length && { requestFindings: turn.requestFindings }),
         status: turn.plan.operations.length ? 'proposed' : 'answered',
       };
       update(id, entry);
-      if (autoApply && entry.status === 'proposed' && !turn.planned.errors.length) apply(entry);
+      // Only a plan that was checked and needs nothing from the person goes in straight away.
+      if (autoApply && entry.status === 'proposed' && entry.check?.verdict === 'ready') void apply(entry);
     } catch (err) {
       update(id, { status: 'failed', error: connectionHelp(settings, err) });
     } finally {
@@ -182,9 +236,25 @@ export function AssistantPanel() {
             API key <span className="muted">(only if the server needs one)</span>
             <input type="password" value={settings.apiKey ?? ''} onChange={(e) => change({ apiKey: e.target.value })} onKeyDown={(e) => e.stopPropagation()} autoComplete="off" />
           </label>
-          <label className="inline small">
-            <input type="checkbox" checked={autoApply} onChange={(e) => setAutoApply(e.target.checked)} /> Apply plans straight away (Undo takes them back)
+          <label>
+            Context size
+            <select value={settings.contextTokens ?? DEFAULT_CONTEXT_TOKENS} onChange={(e) => change({ contextTokens: Number(e.target.value) })}>
+              {CONTEXT_SIZES.map((n) => <option key={n} value={n}>{n / 1000}k tokens{n === DEFAULT_CONTEXT_TOKENS ? ' (default)' : ''}</option>)}
+            </select>
           </label>
+          <p className="muted small">The documents’ text is shortened to fit; their headings, classes, tables and pictures always go in.</p>
+          <label className="inline small">
+            <input type="checkbox" checked={autoApply} onChange={(e) => setAutoApply(e.target.checked)} /> Apply plans straight away when they are ready (Undo takes them back)
+          </label>
+          <details className="assistant-seen" onToggle={(e) => { if ((e.target as HTMLDetailsElement).open) void showSeen(); }}>
+            <summary className="small">Show what the assistant sees</summary>
+            {seen ? (
+              <>
+                <p className="muted small">About {seen.tokens.toLocaleString()} tokens about the files, sent with every request (with the nodes and snippets).</p>
+                <pre aria-label="What the assistant sees">{seen.text}</pre>
+              </>
+            ) : <p className="muted small">Reading the files…</p>}
+          </details>
           <p className="muted small">
             Requests go from this browser straight to that address. The server must allow this page: for Ollama, start it
             with <code>OLLAMA_ORIGINS={location.origin}</code>; in LM Studio, turn on CORS.
@@ -202,7 +272,15 @@ export function AssistantPanel() {
         {entries.map((e) => (
           <li key={e.id} className="assistant-entry">
             <p className="assistant-request">{e.request}</p>
-            {e.status === 'asking' && <p className="muted small" role="status">Thinking…</p>}
+            {e.status === 'asking' && <p className="muted small" role="status">Thinking, then checking the plan on your documents…</p>}
+            {e.status === 'checking' && <p className="muted small" role="status">Checking the plan again…</p>}
+            {e.requestFindings && (
+              <ul className="assistant-notes small" aria-label="Notes on the request">
+                {e.requestFindings.map((f) => (
+                  <li key={f.message}>{f.message}{f.suggestion && <> (did you mean <strong>{f.suggestion}</strong>?)</>}</li>
+                ))}
+              </ul>
+            )}
             {e.error && <p className="error-text small" role="alert">{e.error}</p>}
             {e.reply && <p className="assistant-reply">{e.reply}</p>}
             {e.steps && e.steps.length > 0 && (
@@ -216,9 +294,16 @@ export function AssistantPanel() {
                 ))}
               </ul>
             )}
+            {e.check && e.status !== 'answered' && <CheckReport check={e.check} />}
             {e.status === 'proposed' && (
               <div className="assistant-actions">
-                <button type="button" className="primary small" onClick={() => apply(e)}>
+                <button
+                  type="button"
+                  className="primary small"
+                  disabled={!canApply(e)}
+                  title={canApply(e) ? undefined : 'Only plans that work are offered: ask again, or change the request'}
+                  onClick={() => void apply(e)}
+                >
                   Apply
                 </button>
                 <button type="button" className="ghost small" onClick={() => update(e.id, { status: 'discarded' })}>
@@ -232,6 +317,19 @@ export function AssistantPanel() {
           </li>
         ))}
       </ol>
+
+      {remoteAsk && (
+        <div className="assistant-remote" role="alertdialog" aria-label="Send to another computer?">
+          <p className="small">
+            <strong>{settings.baseUrl}</strong> is not on this computer. The assistant sends it what your documents hold
+            (their text, headings, tables and picture names). Send it there?
+          </p>
+          <div className="assistant-actions">
+            <button type="button" className="primary small" onClick={() => void ask(undefined, true)}>Send, and do not ask again for this address</button>
+            <button type="button" className="ghost small" onClick={() => setRemoteAsk(undefined)}>Cancel</button>
+          </div>
+        </div>
+      )}
 
       <form className="assistant-form" onSubmit={(e) => void ask(e)}>
         <textarea
@@ -251,3 +349,44 @@ export function AssistantPanel() {
     </section>
   );
 }
+
+/** What the run before offering the plan found: the verdict, what is wrong or needed, matches and pages. */
+function CheckReport({ check }: { check: PlanCheck }) {
+  const blocking = check.findings.filter((f) => f.severity === 'block');
+  const needs = check.findings.filter((f) => f.severity === 'needs-you');
+  const notes = check.findings.filter((f) => f.severity === 'info');
+  return (
+    <div className={`assistant-check verdict-${check.verdict}`} aria-label="Plan check">
+      <p className="assistant-verdict small"><strong>{VERDICT_TEXT[check.verdict]}</strong></p>
+      {blocking.length > 0 && (
+        <ul className="small" aria-label="Why it is not recommended">
+          {blocking.map((f) => <li key={f.message} className="error-text">{f.message}</li>)}
+        </ul>
+      )}
+      {needs.length > 0 && (
+        <ul className="small" aria-label="What you need to do">
+          {needs.map((f) => <li key={f.message}>{f.message}</li>)}
+        </ul>
+      )}
+      {(check.selectors.length > 0 || check.outputs.some((o) => o.after)) && (
+        <ul className="small muted assistant-facts">
+          {check.selectors.map((s) => <li key={s.nodeId}>{s.label}: {s.matches} match{s.matches === 1 ? '' : 'es'}</li>)}
+          {check.outputs.filter((o) => o.after).map((o) => (
+            <li key={o.nodeId}>
+              {o.label}: {page(o.after!)}{o.before && page(o.before) !== page(o.after!) ? ` (was ${page(o.before)})` : ''}
+            </li>
+          ))}
+        </ul>
+      )}
+      {notes.length > 0 && (
+        <details className="small">
+          <summary>{notes.length} note{notes.length === 1 ? '' : 's'}</summary>
+          <ul>{notes.map((f) => <li key={f.message}>{f.message}</li>)}</ul>
+        </details>
+      )}
+    </div>
+  );
+}
+
+const page = (p: { characters: number; headings: number; images: number; problems: number }) =>
+  `${p.characters.toLocaleString()} characters, ${p.headings} heading${p.headings === 1 ? '' : 's'}, ${p.images} picture${p.images === 1 ? '' : 's'}${p.problems ? `, ${p.problems} problem${p.problems === 1 ? '' : 's'}` : ''}`;

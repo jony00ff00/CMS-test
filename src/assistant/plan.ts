@@ -7,12 +7,22 @@ import {
   type Graph, type GraphNode, type NodeRegistry, type PortDef, type Snippet, type SnippetLibrary, type StoredFile,
 } from '../engine';
 
+/**
+ * What the model expects a node to do once the plan runs, so a plan that runs but does the wrong thing is caught:
+ * how many matches a Selector or Extractor finds, or text its result must (not) contain.
+ */
+export interface PlanExpectation {
+  matches?: number | { min?: number; max?: number };
+  contains?: string;
+  notContains?: string;
+}
+
 /** One change the assistant asks for. Node references are existing ids, existing names, or the `id` of an `add`. */
 export type PlanOperation =
-  | { op: 'add'; id: string; type: string; name?: string; config?: Record<string, unknown> }
+  | { op: 'add'; id: string; type: string; name?: string; config?: Record<string, unknown>; expect?: PlanExpectation }
   | { op: 'connect'; from: string; fromPort?: string; to: string; toPort?: string }
   | { op: 'disconnect'; from: string; to: string; fromPort?: string; toPort?: string }
-  | { op: 'configure'; node: string; config: Record<string, unknown> }
+  | { op: 'configure'; node: string; config: Record<string, unknown>; expect?: PlanExpectation }
   | { op: 'rename'; node: string; name: string }
   | { op: 'remove'; node: string };
 
@@ -29,6 +39,8 @@ export interface PlanStep {
   error?: string;
   /** Things done differently from what was asked (e.g. an unknown setting left out). */
   warnings?: string[];
+  /** The node it adds or changes (the target, for a connection). */
+  nodeId?: string;
 }
 
 export interface PlannedGraph {
@@ -38,6 +50,10 @@ export interface PlannedGraph {
   added: string[];
   /** Every step's error, for sending back to the model. */
   errors: string[];
+  /** Nodes added, changed, or with a connection added or taken away (their results may change). */
+  touched: string[];
+  /** What the model expects of nodes, by node id. */
+  expectations: { nodeId: string; expect: PlanExpectation; step: string }[];
 }
 
 export interface PlanContext {
@@ -86,11 +102,12 @@ function readOperation(o: unknown): PlanOperation | string {
   const str = (k: string) => (typeof o[k] === 'string' && (o[k] as string).trim() ? (o[k] as string).trim() : undefined);
   const need = (...keys: string[]) => keys.find((k) => !str(k));
   const config = isRecord(o.config) ? o.config : undefined;
+  const expect = readExpectation(o.expect);
   switch (op) {
     case 'add': {
       const missing = need('id', 'type');
       if (missing) return `"add" needs "${missing}"`;
-      return { op, id: str('id')!, type: str('type')!, ...(str('name') && { name: str('name') }), ...(config && { config }) };
+      return { op, id: str('id')!, type: str('type')!, ...(str('name') && { name: str('name') }), ...(config && { config }), ...(expect && { expect }) };
     }
     case 'connect':
     case 'disconnect': {
@@ -101,7 +118,7 @@ function readOperation(o: unknown): PlanOperation | string {
     case 'configure':
       if (!str('node')) return '"configure" needs "node"';
       if (!config) return '"configure" needs "config" (an object)';
-      return { op, node: str('node')!, config };
+      return { op, node: str('node')!, config, ...(expect && { expect }) };
     case 'rename':
       if (!str('node') || typeof o.name !== 'string') return '"rename" needs "node" and "name"';
       return { op, node: str('node')!, name: o.name };
@@ -109,6 +126,21 @@ function readOperation(o: unknown): PlanOperation | string {
       if (!str('node')) return '"remove" needs "node"';
       return { op: 'remove', node: str('node')! };
   }
+}
+
+function readExpectation(e: unknown): PlanExpectation | undefined {
+  if (!isRecord(e)) return undefined;
+  const out: PlanExpectation = {};
+  if (typeof e.matches === 'number') out.matches = e.matches;
+  else if (isRecord(e.matches)) {
+    const m: { min?: number; max?: number } = {};
+    if (typeof e.matches.min === 'number') m.min = e.matches.min;
+    if (typeof e.matches.max === 'number') m.max = e.matches.max;
+    if (Object.keys(m).length) out.matches = m;
+  }
+  if (typeof e.contains === 'string' && e.contains.trim()) out.contains = e.contains.trim();
+  if (typeof e.notContains === 'string' && e.notContains.trim()) out.notContains = e.notContains.trim();
+  return Object.keys(out).length ? out : undefined;
 }
 
 /** The JSON in a model's answer: a fenced block, or the outermost {...} / [...]. */
@@ -128,6 +160,8 @@ export function planGraph(start: Graph, plan: AssistantPlan, ctx: PlanContext): 
   let graph: Graph = { ...start, nodes: [...start.nodes], edges: [...start.edges] };
   const steps: PlanStep[] = [];
   const added: string[] = [];
+  const touched = new Set<string>();
+  const expectations: PlannedGraph['expectations'] = [];
   const refs = new Map<string, string>();
   const label = (id: string) => {
     const n = graph.nodes.find((x) => x.id === id);
@@ -166,7 +200,10 @@ export function planGraph(start: Graph, plan: AssistantPlan, ctx: PlanContext): 
         graph = { ...graph, nodes: [...graph.nodes, { ...base, config }] };
         refs.set(op.id, id);
         added.push(id);
+        touched.add(id);
+        step.nodeId = id;
         step.text += ` (${id})`;
+        if (op.expect) expectations.push({ nodeId: id, expect: op.expect, step: step.text });
         break;
       }
       case 'connect': {
@@ -189,6 +226,8 @@ export function planGraph(start: Graph, plan: AssistantPlan, ctx: PlanContext): 
           break;
         }
         graph = r.graph;
+        touched.add(target);
+        step.nodeId = target;
         // As in the editor: content connected to an Insert node means "content from another node".
         const t = graph.nodes.find((n) => n.id === target)!;
         const content = (t.config as { content?: { kind?: string } }).content;
@@ -211,6 +250,8 @@ export function planGraph(start: Graph, plan: AssistantPlan, ctx: PlanContext): 
           break;
         }
         graph = { ...graph, edges: graph.edges.filter((e) => !gone.includes(e)) };
+        touched.add(target);
+        step.nodeId = target;
         break;
       }
       case 'configure': {
@@ -222,6 +263,9 @@ export function planGraph(start: Graph, plan: AssistantPlan, ctx: PlanContext): 
         }
         const node = graph.nodes.find((n) => n.id === id)!;
         setNode({ ...node, config: configured(node, op.config, ctx, warnings) });
+        touched.add(id);
+        step.nodeId = id;
+        if (op.expect) expectations.push({ nodeId: id, expect: op.expect, step: step.text });
         break;
       }
       case 'rename': {
@@ -242,6 +286,7 @@ export function planGraph(start: Graph, plan: AssistantPlan, ctx: PlanContext): 
           step.error = unknown(op.node);
           break;
         }
+        const fed = graph.edges.filter((e) => e.source === id).map((e) => e.target);
         graph = {
           ...graph,
           nodes: graph.nodes.filter((n) => n.id !== id),
@@ -250,13 +295,22 @@ export function planGraph(start: Graph, plan: AssistantPlan, ctx: PlanContext): 
         };
         const at = added.indexOf(id);
         if (at >= 0) added.splice(at, 1);
+        touched.delete(id);
+        // What it fed may change.
+        for (const t of fed) touched.add(t);
         break;
       }
     }
     if (warnings.length) step.warnings = warnings;
   }
   graph = placeNew(graph, start, added);
-  return { graph, steps, added, errors: steps.filter((s) => s.error).map((s) => `${s.text}: ${s.error}`) };
+  const ids = new Set(graph.nodes.map((n) => n.id));
+  return {
+    graph, steps, added,
+    errors: steps.filter((s) => s.error).map((s) => `${s.text}: ${s.error}`),
+    touched: [...touched].filter((id) => ids.has(id)),
+    expectations: expectations.filter((e) => ids.has(e.nodeId)),
+  };
 }
 
 /** The ports for a connection: the ones asked for, or the only (or best) pair that fits. */

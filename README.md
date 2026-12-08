@@ -32,6 +32,15 @@ The project is saved in the browser, can be saved and opened as a project file, 
 Everything changed there is in the nodes too. **Open in new window** shows the Simple view next to the node editor.
 An empty project offers **Start from**: one document → pages, or text into a developer’s page code, or a page made by hand updated from a new version of its document.
 
+**Assistant.** **✦ Assistant** (bottom of the canvas) lets a language model on your own computer (Ollama, LM Studio,
+llama.cpp, any OpenAI-compatible server) build the flow from a request. It is told what your files hold: their
+headings, slides, classes, tables, picture names and alt text, and their text, shortened to the model’s **Context
+size** (**Show what the assistant sees**). Names in your request that the project does not have are pointed out
+(“did you mean …?”). Every plan is run on your documents before it is offered: a plan whose selectors find nothing,
+whose nodes fail, or that breaks something that worked goes back to the model with the reasons, and if it still does
+not work it is shown as **Not recommended** and cannot be applied. Plans that only need you to pick a point or upload
+a file say so. Before sending anything to a server that is not on this computer, it asks.
+
 Try it: https://jony00ff00.github.io/CMS-test/ (click **HTML example**, **Two documents** or **Two outputs**).
 
 ## Development

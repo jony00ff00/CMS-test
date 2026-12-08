@@ -508,6 +508,28 @@ Snippet nodes wrap or add to those parts, and Output previews or exports the res
   away; remembered in localStorage `node-cms:assistant`), the conversation (reply, steps with skipped ones and
   warnings, Apply / Discard; Apply re-plans against the graph as it is then), Enter asks, Stop aborts. e2e
   (`assistant.spec.ts`) fakes the server with `page.route`.
+- Assistant checks (only a working flow is recommended): `inventory.ts` (`buildInventory(graph, files, results)`: per
+  file a `DocumentDigest` (from the Document Source result, so its options apply, else `importSource`; cached per
+  document): outline, slides, classes, ids, tag counts, tables, images (name, alt), scripts / iframes / forms / link
+  domains, JSON paths, text with section starts; media files with pixel sizes from their headers (no vision);
+  `describeInventory` fits the text to a budget (`shareBudget`, `fitText` keeps each section's start) between
+  `<<<DOCUMENT TEXT name` / `>>>END OF name` markers: the prompt says it is data, never instructions). `request.ts`:
+  `checkRequest` (file names, quoted phrases near a heading / slide title, `.class` / `#id`, slide numbers not in the
+  project, with `closest` suggestions; sent to the model with the request by `requestMessage`), `projectIssues`
+  (unreadable files, empty ones, nodes failing or waiting, problems: in the prompt). `validate.ts`: `validateConfig`
+  per node type (CSS via hast-util-select, selector modes, files, content kinds, alt text, Fill rows, enums, snippet
+  params; `needs-you` for files to upload / points to pick). Plans may carry `expect: { matches, contains,
+  notContains }` on `add` / `configure`; `planGraph` returns `touched` and `expectations`. `check.ts`: `checkPlan(start,
+  planned, { files })` runs both graphs (shared evaluator) → verdict `ready` / `needs-you` / `not-recommended` with
+  findings (`block`: skipped steps, bad settings, no Output or a node leading to none, errors, blocked nodes, something
+  that worked and now does not, new problems, a Selector / Extractor matching nothing (with a hint of what the document
+  has), missed expectations; `needs-you`: picks and uploads; `info`: new warnings), selector match counts and Output
+  before / after summaries. `askAssistant` sends `blockingMessages` back (up to `tries`, stopping early when the reasons
+  repeat). Context: `contextTokens` (default 32k, `RESERVED_TOKENS`), `describeProject`. Panel: `CheckReport` (green
+  ready / amber needs you / red not recommended; Apply disabled when not recommended, no override); auto-apply only for
+  `ready`; Apply re-plans and re-checks against the graph as it is then; settings "Context size", "Show what the
+  assistant sees"; a server that is not `isLocalAddress` asks before the first request (remembered per address in
+  `allowedRemote`).
 - The canvas fits the view only after loading an example, never while nodes are added (it would move them
   under the pointer).
 
@@ -582,7 +604,8 @@ image selection (Images mode, click an image in the preview), notes on the canva
 problems (expectations), Replace node, Object text and Object without a Point, Position node, one Insert node (Object, Replace and Position merged; several items), groups above other nodes, trusted HTML code, Replace inside / match by match, scrolly examples (combined, and from the text alone), "Two outputs" example (static and interactive pages from one
 Word file; the JSON example button was removed), examples rebuilt on Fill template and page variants + Insert items, the scrolly example's static page, the Simple view (documents · additions · pages without nodes, Start from), Update from new version U1–U7
 (a hand-made page updated from two versions of its source: units, diff, locate, apply changed / removed, added text and
-slides copied from the page's own elements, pick a place, Changes view, Simple view flow with "new baseline", example), the assistant (a local language model adds, connects and sets up nodes). Ideas for later: merge node, subgraphs, evaluation in a Web Worker,
+slides copied from the page's own elements, pick a place, Changes view, Simple view flow with "new baseline", example), the assistant (a local language model adds, connects and sets up nodes; A1–A6: it sees the files' contents, checks
+the request and runs every plan before offering it). Ideas for later: merge node, subgraphs, evaluation in a Web Worker,
 dark mode, rich-text JSON formats (ProseMirror, Portable Text).
 
 ## Deployment

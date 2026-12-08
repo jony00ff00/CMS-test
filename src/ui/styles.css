@@ -452,6 +452,16 @@ textarea.note-text { display: block; width: 100%; resize: none; border: 0; paddi
 .assistant-actions { display: flex; gap: 0.4rem; align-items: center; margin-top: 0.3rem; }
 .assistant-form { display: flex; gap: 0.4rem; align-items: flex-end; padding: 0.6rem 0.85rem; border-top: 1px solid var(--border); }
 .assistant-form textarea { flex: 1; resize: none; font: inherit; }
+.assistant-check { margin-top: 0.35rem; padding: 0.4rem 0.55rem; border-radius: 6px; border: 1px solid var(--border); border-left-width: 4px; }
+.assistant-check ul { margin: 0.2rem 0; padding-left: 1.1rem; display: grid; gap: 0.1rem; }
+.assistant-check p { margin: 0; }
+.assistant-check.verdict-ready { border-left-color: var(--ok); background: #f0fdf4; }
+.assistant-check.verdict-needs-you { border-left-color: #d97706; background: #fffbeb; }
+.assistant-check.verdict-not-recommended { border-left-color: var(--danger); background: #fef2f2; }
+.assistant-notes { margin: 0.2rem 0; padding-left: 1.1rem; color: #92400e; }
+.assistant-remote { margin: 0 0.85rem; padding: 0.5rem 0.6rem; border: 1px solid #d97706; border-radius: 6px; background: #fffbeb; }
+.assistant-remote p { margin: 0 0 0.3rem; }
+.assistant-seen pre { max-height: 220px; overflow: auto; white-space: pre-wrap; font-size: 0.72rem; background: var(--bg, #f8fafc); padding: 0.4rem; border-radius: 4px; margin: 0.3rem 0 0; }
 
 /* ------------------------------------------------------------------ editor switch and Simple view */
 .view-switch { display: inline-flex; border: 1px solid var(--border); border-radius: 7px; overflow: hidden; background: var(--panel); }
