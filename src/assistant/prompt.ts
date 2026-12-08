@@ -37,6 +37,7 @@ const SETTINGS: Record<string, string> = {
   Several things at different places: "items": [{ "id": "a", "label": "…", "selector": { a Selector mode }, "place": "after", "content": { … } }] with a document connected to "where".`,
   fillTemplate: `{ "rows": [ { "id": "r1", "slot": ".title", "from": { a Selector mode, in the content }, "target": "inside" | "element", "required": true }, { "id": "r2", "repeat": ".step", "items": { a Selector mode: each match is one item }, "rows": [ slot rows, filled from the item ], "min": 1 } ] }. Connect the page's code to "template" and the text to "content".`,
   output: `{ "format": "html" | "json" | "slides", "variant": "<page variant name>" (a second page from the same flow), "strict": true (no download while there are problems), "combine": "merge" | "append" (several inputs) }`,
+  update: `{ "minConfidence": 0.8 (how sure before changing the page; 1 = only the same text), "removed": "remove" | "report", "includeNotes": false }. Connect the page made by hand to "page", the document it was made from to "original" and its new version to "updated".`,
   connector: `{} (turns whatever comes in into a document, selection, HTML or result).`,
 };
 

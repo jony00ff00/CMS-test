@@ -11,10 +11,18 @@ const NAME = 'node-cms-preview';
 
 /** Open (or reuse) the preview window. Undefined when the browser blocked it. */
 export function openPreviewWindow(): PreviewWindow | undefined {
-  const win = window.open('', NAME, 'popup,width=960,height=760');
+  return openEditorWindow(NAME, 'Preview · Node CMS', 'preview-window');
+}
+
+/**
+ * Open (or reuse) a window of the editor's origin with its styles, to render part of the editor into with a portal.
+ * Undefined when the browser blocked it.
+ */
+export function openEditorWindow(name: string, title: string, bodyClass: string, size = 'width=960,height=760'): PreviewWindow | undefined {
+  const win = window.open('', name, `popup,${size}`);
   if (!win) return undefined;
   const doc = win.document;
-  doc.title = 'Preview · Node CMS';
+  doc.title = title;
   // Reusing a window: start from a clean page.
   doc.head.querySelectorAll('[data-cms-copied]').forEach((n) => n.remove());
   doc.body.replaceChildren();
@@ -31,9 +39,9 @@ export function openPreviewWindow(): PreviewWindow | undefined {
     meta.content = 'width=device-width, initial-scale=1';
     doc.head.appendChild(meta);
   }
-  doc.body.className = 'preview-window';
+  doc.body.className = bodyClass;
   const container = doc.createElement('div');
-  container.className = 'preview-window-root';
+  container.className = `${bodyClass}-root`;
   doc.body.appendChild(container);
   win.focus();
   return { win, container };

@@ -8,6 +8,7 @@ import { object } from './object';
 import { output } from './output';
 import { selector } from './selector';
 import { snippet } from './snippet';
+import { updateNode } from './update';
 
 export const nodeRegistry: NodeRegistry = {
   [documentSource.type]: documentSource,
@@ -16,11 +17,13 @@ export const nodeRegistry: NodeRegistry = {
   [extractor.type]: extractor,
   [object.type]: object,
   [fillTemplateNode.type]: fillTemplateNode,
+  [updateNode.type]: updateNode,
   [output.type]: output,
   [connector.type]: connector,
 };
 
-export { connector, connectorInputKind, documentSource, extractor, fillTemplateNode, object, output, selector, snippet };
+export { connector, connectorInputKind, documentSource, extractor, fillTemplateNode, object, output, selector, snippet, updateNode };
+export type { UpdateNodeConfig } from './update';
 export type { ConnectorConfig, ConnectorInputKind } from './connector';
 export type { InsertItem, ObjectNodeConfig, ObjectPlace } from './object';
 export type { ExtractorConfig } from './extractor';

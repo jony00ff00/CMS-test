@@ -89,3 +89,20 @@ nodes have their own settings for it (shown on the canvas as "Own settings: inte
 Each item has its own place, so a heading the writer renames or removes shows up as a problem on that page.
 In both pages, the table stays (hidden from view) for screen readers. The pictures and videos
 (`two-outputs/*.png`, `*.webm`) are drawn by `scripts/make-example-media.py` (Pillow and ffmpeg).
+
+## Updating a page made by hand
+
+`update-from-deck.node-cms.json` (made by `npm run example:update`, button **Update a page**) keeps a web page that
+someone built by hand from a slide deck up to date when the deck changes. Its three files are in `update/`:
+
+- `garden-club-page.html`: the page, with its own navigation, markup, a reworded line ("We meet at the north gate at
+  9 am") and a small script;
+- `garden-club-march.pptx`: the deck the page was made from;
+- `garden-club-april.pptx`: the new deck: changed dates and figures, a goal replaced, a slide removed ("Last year") and
+  one added ("Workshops").
+
+**Update the page** (Update from new version) makes 13 of the 14 changes in the page: the changed words only, the new
+goal as a copy of the page's own list item, the Workshops section as a copy of the Volunteer days section, and the
+Last year section removed. The line the page words differently is a problem until you **Skip** it or **Apply anyway**,
+so the strict **Updated page** Output does not download until then. In the Simple view, **Make this the new baseline**
+then keeps the result as the page and the April deck as the original, ready for the next version.

@@ -15,6 +15,7 @@
     "pree2e": "npm run fixtures --silent",
     "example:scrolly": "tsx scripts/make-example-scrolly.ts && tsx scripts/make-example-scrolly-from-text.ts",
     "example:two-outputs": "tsx scripts/make-example-two-outputs.ts",
+    "example:update": "tsx scripts/make-example-update.ts",
     "example:scrolly-snapshots": "tsx scripts/make-example-scrolly-snapshots.ts"
   },
   "dependencies": {

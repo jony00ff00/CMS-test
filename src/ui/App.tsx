@@ -1,5 +1,6 @@
 import { ReactFlowProvider } from '@xyflow/react';
-import { useCallback, useEffect, useState, type CSSProperties } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useState, type CSSProperties } from 'react';
+import { createPortal } from 'react-dom';
 import { Canvas } from './canvas/Canvas';
 import { Palette } from './canvas/Palette';
 import { Inspector } from './inspector/Inspector';
@@ -7,9 +8,13 @@ import { NoticeToast } from './Notice';
 import { useUndoShortcuts } from './canvas/ProjectToolbar';
 import { Preview } from './preview/Preview';
 import { clampWidth, PREVIEW_WIDTH } from './preview/PreviewResizer';
-import { useEditor } from '../store/editor-store';
+import { editorStore, useEditor } from '../store/editor-store';
 import { nodeLabel } from './node-label';
 import { PanelRail, useMinimisedPanels } from './panels';
+import { openEditorWindow, type PreviewWindow } from './preview/preview-window';
+// Loaded only when shown, so the node editor starts as fast as before.
+const SimpleView = lazy(() => import('./simple/SimpleView').then((m) => ({ default: m.SimpleView })));
+const loadingSimple = <div className="simple-loading muted">Loading the simple view…</div>;
 
 const WIDTH_KEY = 'node-cms:preview-width';
 
@@ -39,8 +44,41 @@ function usePreviewWidth() {
   return [width, setWidth] as const;
 }
 
+/** The Simple view in its own window (rendered there with a portal), next to the node editor. */
+function useSimpleWindow() {
+  const [popup, setPopup] = useState<PreviewWindow>();
+  useEffect(() => {
+    if (!popup) return;
+    const back = () => setPopup(undefined);
+    popup.win.addEventListener('pagehide', back);
+    const closeIt = () => popup.win.close();
+    addEventListener('pagehide', closeIt);
+    return () => {
+      popup.win.removeEventListener('pagehide', back);
+      removeEventListener('pagehide', closeIt);
+    };
+  }, [popup]);
+  const open = () => {
+    const opened = openEditorWindow('node-cms-simple', 'Simple view · Node CMS', 'simple-window', 'width=1280,height=860');
+    if (!opened) {
+      editorStore.getState().notify('error', 'The browser blocked the new window. Allow pop-ups for this page and try again.');
+      return;
+    }
+    setPopup(opened);
+    editorStore.getState().setView('nodes');
+  };
+  const close = () => {
+    popup?.win.close();
+    setPopup(undefined);
+    editorStore.getState().setView('simple');
+  };
+  return { popup, open, close };
+}
+
 export function App() {
   useUndoShortcuts();
+  const view = useEditor((s) => s.view);
+  const simpleWindow = useSimpleWindow();
   const [width, setWidth] = usePreviewWidth();
   const [detached, setDetached] = useState(false);
   const onDetachedChange = useCallback((d: boolean) => setDetached(d), []);
@@ -51,8 +89,27 @@ export function App() {
     '--palette-width': minimised.palette ? 'var(--rail-width)' : '220px',
     '--inspector-width': minimised.inspector ? 'var(--rail-width)' : '340px',
   } as CSSProperties;
+  if (view === 'simple' && !simpleWindow.popup) {
+    return (
+      <ReactFlowProvider>
+        <div className="app simple-mode">
+          <Suspense fallback={loadingSimple}>
+            <SimpleView onOpenWindow={simpleWindow.open} />
+          </Suspense>
+          <NoticeToast />
+        </div>
+      </ReactFlowProvider>
+    );
+  }
   return (
     <ReactFlowProvider>
+      {simpleWindow.popup &&
+        createPortal(
+          <Suspense fallback={loadingSimple}>
+            <SimpleView inWindow={simpleWindow.popup.win} onCloseWindow={simpleWindow.close} />
+          </Suspense>,
+          simpleWindow.popup.container,
+        )}
       <div className="app" style={style}>
         {minimised.palette ? (
           <PanelRail panel="palette" onRestore={() => setMinimised('palette', false)} />

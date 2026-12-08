@@ -73,7 +73,7 @@ describe('applying a plan in the editor', () => {
       answer('{"reply":"ok","operations":[{"op":"add","id":"s","type":"documentSource"},{"op":"connect","from":"s","to":"output-1"}]}');
     const turn = await askAssistant(settings, 'Feed the output', [], { ...ctx(store.getState().graph) }, { fetch });
     const before = store.getState().graph;
-    store.getState().applyGraph(turn.planned.graph, turn.planned.added.at(-1));
+    store.getState().applyPlan(turn.planned.graph, turn.planned.added.at(-1));
     expect(store.getState().graph.edges).toHaveLength(1);
     expect(store.getState().selectedId).toBe('documentSource-2');
     store.getState().undo();

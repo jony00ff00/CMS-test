@@ -43,6 +43,18 @@ export interface EditorState {
   results: Record<string, NodeResult>;
   /** Results for each page variant, of the nodes whose results differ for it (from the last evaluation). */
   variantResults: Record<string, Record<string, NodeResult>>;
+  /** The latest results with the nodes' own settings (no variant), e.g. for the Simple view's per-page lists. */
+  baseResults: Record<string, NodeResult>;
+  /** Which editor is showing: the node canvas, or the Simple view (documents, additions, pages). */
+  view: EditorView;
+  setView(view: EditorView): void;
+  /**
+   * Replace the graph (and add files) in one undo step, e.g. an edit made in the Simple view. Keeps the selection
+   * when the selected node is still there.
+   */
+  applyGraph(graph: Graph, files?: StoredFile[]): void;
+  /** Switch to the node editor with this node selected and in view ("Change in node editor"). */
+  showInNodeEditor(nodeId: string): void;
   /** The page variant shown on the canvas and in the preview (undefined: the nodes' own settings). */
   variant?: string;
   /**
@@ -60,11 +72,14 @@ export interface EditorState {
   library: SnippetLibrary;
   /** The library snippet open in the inspector (instead of the selected node). */
   openSnippetId?: string;
+  /** An "Update from new version" node's new text whose place is being picked in the preview. */
+  updatePick?: { nodeId: string; key: string; text: string };
+  setUpdatePick(pick?: { nodeId: string; key: string; text: string }): void;
 
   addNode(type: string, position?: { x: number; y: number }): string;
   removeNodes(ids: string[]): void;
   /** Replace the graph with a changed copy (the assistant's plan, made by `planGraph`): one undo step, selects `select`. */
-  applyGraph(graph: Graph, select?: string): void;
+  applyPlan(graph: Graph, select?: string): void;
   removeEdges(ids: string[]): void;
   /**
    * Copy a node: same settings, its name with " copy", the same incoming connections, placed just below.
@@ -174,6 +189,18 @@ export interface EditorState {
 }
 
 /** The part of localStorage the store uses. */
+export type EditorView = 'nodes' | 'simple';
+
+export const VIEW_KEY = 'node-cms:view';
+
+function savedView(): EditorView {
+  try {
+    return globalThis.localStorage?.getItem(VIEW_KEY) === 'simple' ? 'simple' : 'nodes';
+  } catch {
+    return 'nodes';
+  }
+}
+
 export type ProjectStorage = Pick<Storage, 'getItem' | 'setItem'>;
 
 export interface EditorOptions {
@@ -260,6 +287,8 @@ export function createEditorStore(options: EditorOptions = {}) {
     files: {},
     results: {},
     variantResults: {},
+    baseResults: {},
+    view: options.storage === null ? 'nodes' : savedView(),
     evaluating: false,
     fitRequest: 0,
     library: seedLibrary(),
@@ -275,7 +304,7 @@ export function createEditorStore(options: EditorOptions = {}) {
       return id;
     },
 
-    applyGraph(graph, select) {
+    applyPlan(graph, select) {
       groupKey = undefined;
       const grew = graph.nodes.some((n) => !get().graph.nodes.some((m) => m.id === n.id));
       set({ graph, ...(grew && { fitRequest: get().fitRequest + 1 }), ...(select && { selectedId: select, selectedIds: undefined, selectedGroupId: undefined, openSnippetId: undefined }) });
@@ -454,6 +483,11 @@ export function createEditorStore(options: EditorOptions = {}) {
       if (selectedId !== id || openSnippetId || (selectedIds?.length ?? 0) > 1 || get().selectedGroupId) {
         set({ selectedId: id, selectedIds: undefined, openSnippetId: undefined, selectedGroupId: undefined });
       }
+      if (get().updatePick && get().updatePick!.nodeId !== id) set({ updatePick: undefined });
+    },
+
+    setUpdatePick(pick) {
+      set({ updatePick: pick });
     },
 
     changeSelection(added, removed) {
@@ -787,9 +821,39 @@ export function createEditorStore(options: EditorOptions = {}) {
       });
     },
 
+    setView(view) {
+      if (view === get().view) return;
+      set({ view });
+      if (options.storage === null) return;
+      try {
+        globalThis.localStorage?.setItem(VIEW_KEY, view);
+      } catch {
+        // storage blocked: the choice is just not remembered
+      }
+    },
+
+    applyGraph(graph, files = []) {
+      batch(() => {
+        const state = get();
+        const added = Object.fromEntries(files.map((f) => [f.id, f]));
+        const selectedId = state.selectedId && graph.nodes.some((n) => n.id === state.selectedId) ? state.selectedId : undefined;
+        set({
+          graph,
+          ...(files.length && { files: { ...state.files, ...added } }),
+          ...(selectedId !== state.selectedId && { selectedId, selectedIds: undefined, selectedGroupId: undefined }),
+        });
+      });
+    },
+
+    showInNodeEditor(nodeId) {
+      get().setView('nodes');
+      get().select(nodeId);
+      set({ fitTo: { nodeIds: [nodeId], n: (get().fitTo?.n ?? 0) + 1 } });
+    },
+
     clear() {
       baseResults = {};
-      set({ graph: { nodes: [], edges: [] }, selectedId: undefined, results: {}, variantResults: {}, variant: undefined, editVariant: undefined });
+      set({ baseResults: {}, graph: { nodes: [], edges: [] }, selectedId: undefined, results: {}, variantResults: {}, variant: undefined, editVariant: undefined });
     },
 
     notify(kind, text) {
@@ -812,7 +876,7 @@ export function createEditorStore(options: EditorOptions = {}) {
           // A newer evaluation started while this one ran: its results win.
           if (id !== runId) return;
           baseResults = results;
-          set({ results: viewResults(results, variants, get().variant), variantResults: variants, evaluating: false, graphError: undefined });
+          set({ baseResults: results, results: viewResults(results, variants, get().variant), variantResults: variants, evaluating: false, graphError: undefined });
         })
         .catch((err: Error) => {
           if (id === runId) set({ evaluating: false, graphError: err.message });

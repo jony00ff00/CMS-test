@@ -87,7 +87,7 @@ export function AssistantPanel() {
     if (!entry.plan) return;
     // Against the graph as it is now (it may have changed since the plan was made).
     const planned = planGraph(editorStore.getState().graph, entry.plan, context());
-    editorStore.getState().applyGraph(planned.graph, planned.added.at(-1));
+    editorStore.getState().applyPlan(planned.graph, planned.added.at(-1));
     update(entry.id, { status: 'applied', steps: planned.steps });
   };
 

@@ -1,6 +1,6 @@
 # Node CMS
 
-Node-based CMS: Document Source → Selector → Snippet → Output (plus Insert, Fill template, Extractor, Connector).
+Node-based CMS: Document Source → Selector → Snippet → Output (plus Insert, Fill template, Update from new version, Extractor, Connector).
 Sources (.html, .docx, .pptx, .json) become one internal Document (a hast tree). Selectors pick parts of it,
 Snippet nodes wrap or add to those parts, and Output previews or exports the result.
 
@@ -135,6 +135,40 @@ Snippet nodes wrap or add to those parts, and Output previews or exports the res
   "N problems before this page" (· download off) on Outputs, "Problems" / "Problems before this page" lists in the
   result panel (`UpstreamProblems`: click selects the node), Selector inspector "Expected matches", the Output's
   "Don't download while there are problems", and "⚠ N problems on this page. Show" in the preview (`PageProblems`).
+- `update/` ("Update from new version", engine 0.11.0): a page made by hand from a document, brought up to date with a
+  new version of that document. `normalize.ts`: `normalizeText` (lower case, plain quotes / dashes, one space, no
+  bullets or invisible characters; `map` back to the original offsets, `normalizedOffset`), `tokenize`, `wordDiff`
+  (word-level `TextOp`s: changes separated by whitespace or one punctuation mark are one). `units.ts`:
+  `documentUnits(doc, { includeNotes })` (one `Unit` per line of the text index: text, `norm`, range, slide, part title /
+  body / notes / table, tag; groups per slide; notes left out by default). `diff.ts`: `diffVersions(a, b)` pairs slides
+  (title 0.7 + content Dice 0.3 ≥ 0.5, in order; then out of order ≥ 0.6 = moved, a warning), then per pair the units:
+  equal ones (LCS; patience anchors past 4M cells), alike ones in a gap (similarity ≥ 0.5) are `changed` (with `ops`),
+  the rest `removed` / `added` (`after` / `before`: neighbouring original units); `slideRemoved` / `slideAdded`; stable
+  `key` per change (hash of kind, slide title, texts). `locate.ts`: `locateUnits(pageText(raw), units)`: exact
+  candidates on word boundaries (a whole page block weighs 1.5×), the heaviest non-overlapping chain in unit order
+  (Fenwick tree), single out-of-order hits as `moved` (0.9), then the rest between their located neighbours: the same
+  text (first one, 0.85 when several) or `fuzzyFind` (≥ 0.55 confidence, half the words shared; `alignText` maps
+  offsets); `pageOffset` maps a unit offset into the page. `apply.ts`: `updateFromVersion(page, original, updated,
+  { includeNotes, minConfidence (0.8), removed: remove | report, decisions: { [key]: skip | apply | place (+ point) } })`
+  works on a copy (text edits, then insertions, then removals):
+  changed → only the changed words are replaced in the text nodes (inline markup around them stays; for a close match
+  the words around each change must agree, else `conflict`); removed → the largest block holding only that text, else
+  the text and one space; a removed slide found completely → the element holding exactly its text (e.g. its
+  `<section>`); added (U4, `add.ts`) → a copy of the page's own element for a neighbouring unit (`ownBlock`: the largest
+  element holding only its text, not sectioning elements; `copyElement` drops ids; `fillText` keeps decorative text such
+  as ✓, puts the text in the first real text node, clears the rest, prunes empty inline elements), after the unit before
+  it (removed units count: the new text takes their place), else before the one after, else the nearest of the same
+  kind on the slide (other documents: within 3 units); an added slide → a copy of the neighbouring slide's container
+  (`slideContainer`), its slots filled by part and tag in order (the last copied for extra lines, unused ones cleared);
+  a `place` decision → a copy of the block at the picked point (`resolveAnchor`; inside text: after its block), else
+  "The place you picked is gone". Nothing to copy → `not-placed`. Statuses `applied`, `not-found`, `low-confidence`,
+  `conflict`, `not-placed` (problems; an added slide is one problem), `not-in-page`, `skipped`. Warns when under 30% of
+  the original was found. Returns `changes` (`UpdateChange`), `recognised` (a Selection of the page, for the
+  preview), `changed` (a Selection of the result: the new text of applied changes), `found` / `units`. Node `update`
+  (`nodes/update.ts`): inputs `page`, `original`, `updated` (documents); outputs `document` plus `report`,
+  `recognised` and `changed` (not ports); info `changes`, `applied`, `found`, `units`, `unchanged`. Fixtures `update-original.pptx`, `update-updated.pptx`, `update-page.html` (`UPDATE_DECK_*`,
+  `updatePageHtml` in `samples.ts`); tests `tests/engine/update.test.ts`, `tests/e2e/update-node.spec.ts` (node editor
+  with Move, and the Simple view flow with the new baseline).
 - `library.ts`: `SnippetLibrary` (id → versions, oldest first). `addVersion` numbers versions; saved versions
   never change. `refStatus` (outdated / missing), `carryParams` (keep values that still fit), `validateSnippet`,
   `snippetIdFor`. The seed snippets (callout, details, highlight, tooltip, code-block) are content, so they live
@@ -257,7 +291,7 @@ Snippet nodes wrap or add to those parts, and Output previews or exports the res
   36 px `PanelRail` (the inspector's shows the selected node); grid widths come from `--palette-width` /
   `--inspector-width` / `--preview-width`. A minimised preview stays mounted (it may be showing in its own window)
   as a 36 px strip (`RailButton`, noting "in its own window"); while it is in its own window the column is 240 px.
-  The canvas is a size container: below 860 px wide the project toolbar moves under the example buttons.
+  The canvas is a size container: below 1100 px wide the project toolbar moves under the example buttons (and the Nodes | Simple switch).
 - `src/store/editor-store.ts`: zustand store (`createEditorStore` for tests, `editorStore` / `useEditor` in the
   app). Holds `graph`, `files`, `selectedId`, `results`, `notice`. Changes to the graph or files re-evaluate
   after 150 ms; position-only changes do not. Stale evaluations are dropped. `whenIdle()` for tests.
@@ -356,6 +390,22 @@ Snippet nodes wrap or add to those parts, and Output previews or exports the res
   `PUT_FOR_SELECTION`), "Content" (kind) + `ContentFields` (`onFile` for items' uploads: `chooseItemMediaFile`), "Match
   by match"; `ItemsEditor` (name, Where (`SourceFields` from `FillTemplateEditor.tsx`), Put it, content). Palette: the
   main nodes, then "Advanced" (Extractor, Connector).
+- Update from new version selected: preview views "Result", "Changes" (the result with `outputs.changed` highlighted)
+  and "Recognised" (its Page with the original's units it found highlighted, `outputs.recognised`). Inspector
+  `UpdateEditor.tsx`: how sure before changing (70 / 80 / 90% / only the same text), removed text (remove / only list),
+  speaker notes, and `UpdateReport` ("Changes" grouped by slide: old text with the changed words in `<del>` / `<ins>`,
+  status, message; Skip / Apply anyway / Leave out write `decisions`, Undo; new text has "Pick a place" / "Move": store
+  `updatePick` { nodeId, key, text } (`setUpdatePick`, cleared when another node is selected) makes the preview show the
+  result with the marker (block places only); a click → "Point here" → `placeInsertion` writes `{ action: 'place',
+  point }`; "Pick again", "Undo place"). Colour pink (`--node-update`). Canvas button "Update a page" opens
+  `examples/update-from-deck.node-cms.json`.
+- Simple view and the update (U6): roles "Page (made by hand)", "Original version (…)", "New version (…)";
+  `describeProject` → `update` (`UpdateSummary`: changes, decisions, applied, problems, found / units, pages after it);
+  `UpdateChanges.tsx` at the top of the Additions step ("Changes from the new version": `UpdateReport`, decisions via
+  `setUpdateDecision`; Pick a place uses `Picking.updateKey` on the page preview; "Make this the new baseline", off while
+  there are problems: the result is serialized (full page, assets inlined) into a new file, `makeNewBaseline` makes it the
+  page's file and the new version's settings the original's, decisions cleared). Start from: "Update a page from a new
+  version" (three files, `startUpdateFromVersion`: three sources → update → strict Output).
 - An image clicked in the preview (the bridge posts `image` with its number among the page's `<img>`s, outside
   `data-cms-preview`, and its alt) → "Selected image" (with "With its figure / link" when it has one): "Create
   selector from image" / "Add to <selector>" (`imageMatch` in `Preview.tsx`). Not while picking a point or showing an
@@ -425,6 +475,10 @@ Snippet nodes wrap or add to those parts, and Output previews or exports the res
   muted) → `static` (no variant) and `interactive` (variant `interactive`). Variant settings are written with
   `variantDifference`. Pictures and WebM videos are drawn by `scripts/make-example-media.py` (Pillow + ffmpeg, VP9).
   A note. `tests/engine/example-two-outputs.test.ts`, `tests/e2e/two-outputs.spec.ts`.
+- `update-from-deck.node-cms.json` (`npm run example:update`, `scripts/make-example-update.ts`, deck written by
+  `scripts/update-deck.ts` with pptxgenjs, as for the fixtures): `update/garden-club-page.html` + March / April decks →
+  "Update the page" → strict Output "Updated page" (13 of 14 applied, the reworded line a problem); a note.
+  `tests/engine/example-update.test.ts` (and that the committed file is up to date), `tests/simple/update.test.ts`.
 - e2e helpers in `tests/e2e/canvas.spec.ts`: `connect(page, from, port, to, port)` drags between handles;
   call `fitView` first (it waits for the view to stop moving). The Playwright viewport is 1920×1080 (at 1440 the
   canvas between the three sidebars is too narrow for reliable drags between handles).
@@ -448,7 +502,7 @@ Snippet nodes wrap or add to those parts, and Output previews or exports the res
   LM Studio, llama.cpp, vLLM, Jan; `LOCAL_SERVERS`, default `http://localhost:11434/v1`), asks for `response_format`
   json_object and again without it on 400 / 422, strips `<think>`; `askAssistant` sends the reasons back up to 3 tries,
   history keeps only requests and final answers (last 8 messages); `connectionHelp` (CORS: `OLLAMA_ORIGINS`, LM Studio's
-  CORS switch). Store `applyGraph(graph, select)`: one undo step, fits the view when nodes were added. UI
+  CORS switch). Store `applyPlan(graph, select)` (not the Simple view's `applyGraph`): one undo step, fits the view when nodes were added. UI
   `src/ui/assistant/AssistantPanel.tsx`: "✦ Assistant" button at the bottom middle of the canvas, a panel (region
   "Assistant") with settings (server, Ollama / LM Studio / llama.cpp, model, "Find models", API key, apply straight
   away; remembered in localStorage `node-cms:assistant`), the conversation (reply, steps with skipped ones and
@@ -456,6 +510,52 @@ Snippet nodes wrap or add to those parts, and Output previews or exports the res
   (`assistant.spec.ts`) fakes the server with `page.route`.
 - The canvas fits the view only after loading an example, never while nodes are added (it would move them
   under the pointer).
+
+## Simple view
+- A second editor without nodes: store `view` (`'nodes' | 'simple'`, `setView`, remembered in localStorage
+  `node-cms:view` unless `storage: null`); `ViewSwitch` ("Nodes | Simple", `src/ui/simple/ViewSwitch.tsx`) in the
+  canvas toolbar and the Simple header. `App` renders `SimpleView` (lazy-loaded: its own chunk) instead of the four
+  columns; "Open in new window" renders it in its own window with a portal (`openEditorWindow` in
+  `preview-window.ts`, the node editor stays in the main window; "Back to the editor window"). `showInNodeEditor(id)`
+  ("Change in node editor") switches to the nodes with that node selected and in view.
+- Pure model `src/simple/model.ts` (no React; tests in `tests/simple/`, opened with `openExample` from
+  `tests/simple/helpers.ts`): `describeProject(graph, { base, variants }, files)` → `documents` (role from the
+  connections: Fill template `template` → "Page code (HTML template)", `content` → "Text (from Word)", copied into
+  an Insert's content, "Added at the end of the page", else "Main document"), `fill` (the first Fill template's rows
+  with status from its report), `additions` (one per Insert item, or the Insert's single content, a removal
+  ("Leaves out …"), or a Snippet; `uses` per page after the node with what it adds there (`variantConfig` per Output
+  variant), `differs`, status from item-numbered problems / warnings), `pages` (one per Output: problems with their
+  `step`, `fileName` from the source name + variant, made unique, `downloadable` / `reason`), `pageGroups` (pages by
+  variant), `advanced` (other nodes). `describePlace` / `describeTarget` / `describePoint` put places in words
+  ("After the first paragraph" for `h1 + p`, "Before step “tie”" for `[data-step]`, "Before the section “Rainfall”",
+  a CSS fallback). `progressOf` for the progress strip. Store `baseResults` (results with the nodes' own settings)
+  feeds it.
+- Edits `src/simple/edit.ts`: pure `(graph, …) → graph`, applied with store `applyGraph(graph, files?)` (one undo step,
+  keeps groups and notes). Documents: `replaceDocumentFile` (keeps the settings when the kind is the same),
+  `setDocumentOptions`, `addDocument` (empty project: source → Output "Page"; else connected to every Output, which
+  appends it), `removeDocument`. Items: `updateItemContent` / `updateNodeContent` (`pageKey` = a variant, "" for the
+  own settings, undefined = everywhere), `updateItem`, `removeItem`, `moveItem`, `setItemPages`; all go through
+  `mapPerVariant` (own settings take ""; variants keep only what differs). An Insert left with no items whose only
+  input is a document is taken out and its input joined to its outputs. `addAddition` (content + `{ point }` or
+  `{ selector, place }` + Output ids) reuses the Insert node with items closest to those pages whose other pages have
+  other variants, else adds "Added in Simple view" before each page's document. `InsertItem.point` (engine 0.10.0):
+  a picked point used instead of `selector` / `place` (a gone point is a problem unless optional). Pages: `addPage`
+  (copy of an Output with `variant` = the name), `removePage` (and nodes only it used; never the last),
+  `renamePage`, `setPageOptions`. Start from: `startOneDocument`, `startTextIntoCode` (code with `keepCode` + text →
+  Fill template (no rows: "Match by name" = `suggestFillRows`, `setFillRows`) → strict Output).
+- UI `src/ui/simple/`: `SimpleView` (header, progress strip, `StartFrom` when empty, steps 1–2 left, 3 right, sticky),
+  `DocumentsStep` (cards: kind badge, role, keep code / slides options, style names, Replace file… / Remove;
+  `FillSummaryView`), `AdditionsStep` (rows: thumbnail, title, label, where, page pills; `AdditionEditor` with page
+  tabs when it differs, `ContentFields` committed on blur / Enter, "On pages"; `AddAddition`: what, pages, where (end,
+  start, next to a heading (an element anchor on it), or "Click in the preview")), `PagesStep` (page tabs, Download,
+  Download all (.zip, JSZip loaded on demand, base name = what the file names share), problems with Show, "Add a
+  page", strict checkbox, Remove this page; `PagePreview`: the Output's html, or while picking the page's document
+  without scripts (a script could move text into a shadow root) with the bridge and the marker: a caret click →
+  "Put it": At the cursor / Before / After this <block>). `shared.tsx`: `SimpleContext` (page shown, picking, `goTo`
+  step + marked row), `useSummary`, `pageDocument`, `readDocument` / `readMedia`, `useFileUrl`, `StatusDot`.
+- e2e: `tests/e2e/simple-view.spec.ts` (both examples, downloads and zip, replace the Word file → problems → undo,
+  add a picture by clicking, a new page, the separate window, start from a document). A page's own script errors
+  (`about:srcdoc`) are ignored there.
 
 ## Commands
 - `npm run dev`: dev server
@@ -480,7 +580,9 @@ another document (wrap, source styles, heading levels, Content view, "Two docume
 connections, multi-selection, groups (G1–G5: group / name / colour / move as one, collapse, Groups list, duplicate),
 image selection (Images mode, click an image in the preview), notes on the canvas, page variants, Fill template node,
 problems (expectations), Replace node, Object text and Object without a Point, Position node, one Insert node (Object, Replace and Position merged; several items), groups above other nodes, trusted HTML code, Replace inside / match by match, scrolly examples (combined, and from the text alone), "Two outputs" example (static and interactive pages from one
-Word file; the JSON example button was removed), examples rebuilt on Fill template and page variants + Insert items, the scrolly example's static page, the assistant (a local language model adds, connects and sets up nodes). Ideas for later: merge node, subgraphs, evaluation in a Web Worker,
+Word file; the JSON example button was removed), examples rebuilt on Fill template and page variants + Insert items, the scrolly example's static page, the Simple view (documents · additions · pages without nodes, Start from), Update from new version U1–U7
+(a hand-made page updated from two versions of its source: units, diff, locate, apply changed / removed, added text and
+slides copied from the page's own elements, pick a place, Changes view, Simple view flow with "new baseline", example), the assistant (a local language model adds, connects and sets up nodes). Ideas for later: merge node, subgraphs, evaluation in a Web Worker,
 dark mode, rich-text JSON formats (ProseMirror, Portable Text).
 
 ## Deployment
