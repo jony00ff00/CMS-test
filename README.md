@@ -10,6 +10,11 @@ A visual, node-based CMS that runs entirely in the browser:
 - **Snippet** wraps, adds to, replaces or adds attributes to the selection, using versioned snippets from a
   library (Handlebars templates with parameters, CSS and JavaScript).
 - **Output** previews the result and exports it as an HTML page, or writes the changed fields back into the JSON file.
+- **Update from new version** keeps a page made by hand from a document up to date: give it the page, the original
+  document (e.g. a `.pptx`) and its new version, and it finds what changed between the two versions in the page and
+  changes only those words there. The page’s own markup, scripts and extra text stay. What it cannot do safely
+  (text it cannot find, text the page words differently, new text with no place yet) is listed as a problem, with
+  **Skip** / **Apply anyway**; its preview’s **Recognised** view shows which parts of the page it matched.
 
 The project is saved in the browser, can be saved and opened as a project file, and has undo and redo.
 

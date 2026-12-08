@@ -189,6 +189,11 @@ function summarize(node: GraphNode, result: NodeResult | undefined): string {
       if (typeof info.rows !== 'number') return 'Connect a template and content';
       return `${info.from ? `From ${info.from} · ` : ''}${info.filled} of ${info.rows} row${info.rows === 1 ? '' : 's'} filled`;
     }
+    case 'update': {
+      if (typeof info.changes !== 'number') return 'Connect a page and two versions';
+      if (!info.changes) return 'No differences';
+      return `${info.applied} of ${info.changes} change${info.changes === 1 ? '' : 's'} made · ${info.found}/${info.units} recognised`;
+    }
     case 'output':
       if (info.format === 'json') return `JSON · ${info.changed} field${info.changed === 1 ? '' : 's'} changed`;
       if (info.format === 'slides') return `Slide deck · ${info.slides} slide${info.slides === 1 ? '' : 's'}`;

@@ -138,6 +138,7 @@ const TYPE_NAMES: Record<string, string> = {
   extractor: 'Extractor',
   connector: 'Connector',
   fillTemplate: 'Fill template',
+  update: 'Update from new version',
 };
 
 export const nodeName = (node: GraphNode | undefined, fallback = '') => node?.name?.trim() || fallback || node?.id || '';
@@ -257,6 +258,9 @@ function documentRole(graph: Graph, node: GraphNode, kind: DocKind): Pick<Simple
     const target = nodeById(graph, e.target);
     if (target?.type === 'fillTemplate' && e.targetPort === 'template') return { role: 'Page code (HTML template)', roleKind: 'template' };
     if (target?.type === 'fillTemplate' && e.targetPort === 'content') return { role: `Text (from ${KIND_WORDS[kind]})`, roleKind: 'content' };
+    if (target?.type === 'update' && e.targetPort === 'page') return { role: 'Page (made by hand)', roleKind: 'main' };
+    if (target?.type === 'update' && e.targetPort === 'original') return { role: `Original version (${KIND_WORDS[kind]})`, roleKind: 'content' };
+    if (target?.type === 'update' && e.targetPort === 'updated') return { role: `New version (${KIND_WORDS[kind]})`, roleKind: 'content' };
   }
   // Copied into another document (an Insert's content, maybe through an Extractor or Connector).
   const copied = (id: string, seen = new Set<string>()): boolean =>
@@ -581,6 +585,7 @@ function describeSelectorNode(node: GraphNode): string {
 function summarise(node: GraphNode): string {
   if (node.type === 'selector' || node.type === 'extractor') return `Picks ${describeTarget(node.config as SelectorConfig)}`;
   if (node.type === 'fillTemplate') return 'Puts text into page code';
+  if (node.type === 'update') return 'Makes the new version’s changes in the page';
   if (node.type === 'connector') return 'Passes its input on';
   return TYPE_NAMES[node.type] ?? node.type;
 }

@@ -1,6 +1,6 @@
 # Node CMS
 
-Node-based CMS: Document Source → Selector → Snippet → Output (plus Insert, Fill template, Extractor, Connector).
+Node-based CMS: Document Source → Selector → Snippet → Output (plus Insert, Fill template, Update from new version, Extractor, Connector).
 Sources (.html, .docx, .pptx, .json) become one internal Document (a hast tree). Selectors pick parts of it,
 Snippet nodes wrap or add to those parts, and Output previews or exports the result.
 
@@ -135,6 +135,31 @@ Snippet nodes wrap or add to those parts, and Output previews or exports the res
   "N problems before this page" (· download off) on Outputs, "Problems" / "Problems before this page" lists in the
   result panel (`UpstreamProblems`: click selects the node), Selector inspector "Expected matches", the Output's
   "Don't download while there are problems", and "⚠ N problems on this page. Show" in the preview (`PageProblems`).
+- `update/` ("Update from new version", engine 0.11.0): a page made by hand from a document, brought up to date with a
+  new version of that document. `normalize.ts`: `normalizeText` (lower case, plain quotes / dashes, one space, no
+  bullets or invisible characters; `map` back to the original offsets, `normalizedOffset`), `tokenize`, `wordDiff`
+  (word-level `TextOp`s: changes separated by whitespace or one punctuation mark are one). `units.ts`:
+  `documentUnits(doc, { includeNotes })` (one `Unit` per line of the text index: text, `norm`, range, slide, part title /
+  body / notes / table, tag; groups per slide; notes left out by default). `diff.ts`: `diffVersions(a, b)` pairs slides
+  (title 0.7 + content Dice 0.3 ≥ 0.5, in order; then out of order ≥ 0.6 = moved, a warning), then per pair the units:
+  equal ones (LCS; patience anchors past 4M cells), alike ones in a gap (similarity ≥ 0.5) are `changed` (with `ops`),
+  the rest `removed` / `added` (`after` / `before`: neighbouring original units); `slideRemoved` / `slideAdded`; stable
+  `key` per change (hash of kind, slide title, texts). `locate.ts`: `locateUnits(pageText(raw), units)`: exact
+  candidates on word boundaries (a whole page block weighs 1.5×), the heaviest non-overlapping chain in unit order
+  (Fenwick tree), single out-of-order hits as `moved` (0.9), then the rest between their located neighbours: the same
+  text (first one, 0.85 when several) or `fuzzyFind` (≥ 0.55 confidence, half the words shared; `alignText` maps
+  offsets); `pageOffset` maps a unit offset into the page. `apply.ts`: `updateFromVersion(page, original, updated,
+  { includeNotes, minConfidence (0.8), removed: remove | report, decisions: { [key]: skip | apply } })` works on a copy:
+  changed → only the changed words are replaced in the text nodes (inline markup around them stays; for a close match
+  the words around each change must agree, else `conflict`); removed → the largest block holding only that text, else
+  the text and one space; a removed slide found completely → the element holding exactly its text (e.g. its
+  `<section>`); added → `not-placed` (a problem: placing new text is the next phase). Statuses `applied`, `not-found`,
+  `low-confidence`, `conflict`, `not-placed` (problems; an added slide is one problem), `not-in-page`, `skipped`. Warns when
+  under 30% of the original was found. Returns `changes` (`UpdateChange`), `recognised` (a Selection of the page, for
+  the preview), `found` / `units`. Node `update` (`nodes/update.ts`): inputs `page`, `original`, `updated`
+  (documents); outputs `document` plus `report` and `recognised` (not ports); info `changes`, `applied`, `found`,
+  `units`, `unchanged`. Fixtures `update-original.pptx`, `update-updated.pptx`, `update-page.html` (`UPDATE_DECK_*`,
+  `updatePageHtml` in `samples.ts`); tests `tests/engine/update.test.ts`, `tests/e2e/update-node.spec.ts`.
 - `library.ts`: `SnippetLibrary` (id → versions, oldest first). `addVersion` numbers versions; saved versions
   never change. `refStatus` (outdated / missing), `carryParams` (keep values that still fit), `validateSnippet`,
   `snippetIdFor`. The seed snippets (callout, details, highlight, tooltip, code-block) are content, so they live
@@ -356,6 +381,11 @@ Snippet nodes wrap or add to those parts, and Output previews or exports the res
   `PUT_FOR_SELECTION`), "Content" (kind) + `ContentFields` (`onFile` for items' uploads: `chooseItemMediaFile`), "Match
   by match"; `ItemsEditor` (name, Where (`SourceFields` from `FillTemplateEditor.tsx`), Put it, content). Palette: the
   main nodes, then "Advanced" (Extractor, Connector).
+- Update from new version selected: preview views "Result" and "Recognised" (its Page with the original's units it found
+  highlighted, `outputs.recognised`). Inspector `UpdateEditor.tsx`: how sure before changing (70 / 80 / 90% / only the
+  same text), removed text (remove / only list), speaker notes, and "Changes" grouped by slide (old text with the changed
+  words in `<del>` / `<ins>`, status, message; Skip / Apply anyway / Leave out write `decisions`, Undo). Colour pink
+  (`--node-update`). Simple view roles: "Page (made by hand)", "Original version (…)", "New version (…)".
 - An image clicked in the preview (the bridge posts `image` with its number among the page's `<img>`s, outside
   `data-cms-preview`, and its alt) → "Selected image" (with "With its figure / link" when it has one): "Create
   selector from image" / "Add to <selector>" (`imageMatch` in `Preview.tsx`). Not while picking a point or showing an
@@ -502,7 +532,9 @@ another document (wrap, source styles, heading levels, Content view, "Two docume
 connections, multi-selection, groups (G1–G5: group / name / colour / move as one, collapse, Groups list, duplicate),
 image selection (Images mode, click an image in the preview), notes on the canvas, page variants, Fill template node,
 problems (expectations), Replace node, Object text and Object without a Point, Position node, one Insert node (Object, Replace and Position merged; several items), groups above other nodes, trusted HTML code, Replace inside / match by match, scrolly examples (combined, and from the text alone), "Two outputs" example (static and interactive pages from one
-Word file; the JSON example button was removed), examples rebuilt on Fill template and page variants + Insert items, the scrolly example's static page, the Simple view (documents · additions · pages without nodes, Start from). Ideas for later: merge node, subgraphs, evaluation in a Web Worker,
+Word file; the JSON example button was removed), examples rebuilt on Fill template and page variants + Insert items, the scrolly example's static page, the Simple view (documents · additions · pages without nodes, Start from), Update from new version U1–U3
+(a hand-made page updated from two versions of its source: units, diff, locate, apply changed / removed; next: U4
+added text and slides, U5 pick a place / richer review, U6 Simple view flow and "new baseline", U7 example). Ideas for later: merge node, subgraphs, evaluation in a Web Worker,
 dark mode, rich-text JSON formats (ProseMirror, Portable Text).
 
 ## Deployment

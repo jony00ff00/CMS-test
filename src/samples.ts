@@ -114,3 +114,86 @@ export function sampleNotesHtml(): string {
 </html>
 `;
 }
+
+/** A deck for "Update from new version" tests: a slide list (title, bullets or a table). */
+export interface UpdateDeckSlide {
+  title: string;
+  subtitle?: string;
+  bullets?: string[];
+  table?: string[][];
+}
+
+/** The original deck: a hand-made page (`updatePageHtml`) was made from it. */
+export const UPDATE_DECK_ORIGINAL: UpdateDeckSlide[] = [
+  { title: 'Garden club plan', subtitle: 'Spring meeting, March 2026' },
+  { title: 'This year’s goals', bullets: ['Plant 40 new trees along the river', 'Double the number of volunteers', 'Open the seed library in May'] },
+  { title: 'Budget', table: [['Item', 'Cost'], ['Trees', '€2,400'], ['Tools', '€800'], ['Seeds', '€300']] },
+  { title: 'Volunteer days', bullets: ['First Saturday of every month', 'Meet at the north gate at 9:00', 'Bring gloves and water'] },
+  { title: 'Last year', bullets: ['We planted 25 trees', 'Twelve volunteers joined'] },
+  { title: 'Contact', bullets: ['Email the club at hello@example.com'] },
+];
+
+/**
+ * The edited deck: changed words (a subtitle, a bullet, table cells, a paraphrased line in the page), a bullet
+ * removed and one added, a slide removed ("Last year") and one added ("Workshops").
+ */
+export const UPDATE_DECK_UPDATED: UpdateDeckSlide[] = [
+  { title: 'Garden club plan', subtitle: 'Spring meeting, April 2026' },
+  { title: 'This year’s goals', bullets: ['Plant 60 new trees along the river', 'Double the number of volunteers', 'Start a compost project'] },
+  { title: 'Budget', table: [['Item', 'Cost'], ['Trees', '€3,600'], ['Tools', '€800'], ['Seeds', '€350']] },
+  { title: 'Volunteer days', bullets: ['Second Saturday of every month', 'Meet at the north gate at 9:30', 'Bring gloves and water'] },
+  { title: 'Workshops', bullets: ['Pruning, 12 April', 'Composting, 3 May'] },
+  { title: 'Contact', bullets: ['Email the club at hello@example.com'] },
+];
+
+/** A page someone made by hand from `UPDATE_DECK_ORIGINAL`: its own markup, extra text, a script, one line reworded. */
+export function updatePageHtml(): string {
+  return `<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Garden club plan</title>
+<style>
+  body { font-family: Georgia, serif; max-width: 44rem; margin: 2rem auto; color: #1f2937; }
+  .hero { border-bottom: 3px solid #166534; }
+  .goals li::marker { color: #166534; font-weight: 700; }
+  table { border-collapse: collapse; } td, th { border: 1px solid #d1d5db; padding: 4px 10px; }
+</style></head>
+<body>
+  <nav><a href="#goals">Goals</a> · <a href="#budget">Budget</a> · <a href="#days">Volunteer days</a></nav>
+  <header class="hero">
+    <h1>Garden club <em>plan</em></h1>
+    <p class="subtitle">Spring meeting, March 2026</p>
+  </header>
+  <p class="intro">Everything we agreed at the spring meeting, in one page.</p>
+  <section id="goals">
+    <h2>This year’s goals</h2>
+    <ol class="goals">
+      <li>Plant <strong>40</strong> new trees along the river</li>
+      <li>Double the number of volunteers</li>
+      <li>Open the seed library in May</li>
+    </ol>
+  </section>
+  <section id="budget">
+    <h2>Budget</h2>
+    <table><thead><tr><th>Item</th><th>Cost</th></tr></thead>
+    <tbody><tr><td>Trees</td><td>€2,400</td></tr><tr><td>Tools</td><td>€800</td></tr><tr><td>Seeds</td><td>€300</td></tr></tbody></table>
+  </section>
+  <section id="days">
+    <h2>Volunteer days</h2>
+    <p>First Saturday of every month</p>
+    <p>We meet at the north gate at 9 am</p>
+    <p>Bring gloves and water</p>
+  </section>
+  <section id="last-year" class="looking-back">
+    <h2>Last year</h2>
+    <p>We planted 25 trees</p>
+    <p>Twelve volunteers joined</p>
+  </section>
+  <footer>
+    <p>Email the club at <a href="mailto:hello@example.com">hello@example.com</a></p>
+    <p class="small">© <span id="year"></span> Garden club</p>
+  </footer>
+  <script>document.getElementById('year').textContent = String(new Date().getFullYear());</script>
+</body>
+</html>
+`;
+}

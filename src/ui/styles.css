@@ -19,6 +19,7 @@
   --node-extractor: #4f46e5;
   --node-replace: #be185d;
   --node-fill: #65a30d;
+  --node-update: #be185d;
   --node-position: #0891b2;
   --node-output: #dc2626;
   font-family: system-ui, -apple-system, 'Segoe UI', sans-serif;
@@ -89,6 +90,7 @@ input:focus, select:focus, textarea:focus, button:focus-visible { outline: 2px s
 .palette-extractor { border-left-color: var(--node-extractor); }
 .palette-replace { border-left-color: var(--node-replace); }
 .palette-fillTemplate { border-left-color: var(--node-fill); }
+.palette-update { border-left-color: var(--node-update); }
 .palette-position { border-left-color: var(--node-position); }
 .palette-label { font-weight: 600; }
 .palette-description { font-size: 0.75rem; color: var(--muted); }
@@ -219,6 +221,7 @@ body.preview-window { margin: 0; height: 100vh; }
 .cms-node-extractor { border-top-color: var(--node-extractor); }
 .cms-node-replace { border-top-color: var(--node-replace); }
 .cms-node-fillTemplate { border-top-color: var(--node-fill); }
+.cms-node-update { border-top-color: var(--node-update); }
 .cms-node-position { border-top-color: var(--node-position); }
 .cms-node.is-selected { box-shadow: 0 0 0 2px var(--accent); }
 .cms-node.status-error { border-color: #fca5a5; }
@@ -542,3 +545,17 @@ body.simple-window { margin: 0; height: 100vh; overflow: auto; }
   .simple-header { padding: 0.5rem 1rem; }
 }
 .simple-loading { padding: 2rem; }
+
+/* Update from new version: the list of changes */
+.update-report { border-top: 1px solid var(--border); padding-top: 0.6rem; display: grid; gap: 0.4rem; }
+.update-report h3 { margin: 0; font-size: 0.85rem; }
+.update-group h4 { margin: 0.4rem 0 0.2rem; font-size: 0.75rem; color: var(--muted); font-weight: 600; }
+.update-changes { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+.update-change { display: flex; gap: 6px; border: 1px solid var(--border); border-left: 3px solid var(--node-update); border-radius: 6px; padding: 6px 8px; }
+.update-change-body { display: grid; gap: 2px; min-width: 0; flex: 1; }
+.update-change-head { display: flex; justify-content: space-between; gap: 8px; font-size: 0.75rem; }
+.update-change p { margin: 0; }
+.update-text { font-size: 0.8rem; overflow-wrap: anywhere; }
+.update-text del { color: var(--danger); background: rgba(220, 38, 38, 0.08); }
+.update-text ins { color: #166534; background: rgba(22, 101, 52, 0.1); text-decoration: none; }
+.update-change .button-row { margin-top: 2px; }

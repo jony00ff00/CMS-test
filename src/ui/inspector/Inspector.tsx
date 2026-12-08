@@ -16,6 +16,7 @@ import { ResultPanel } from './ResultPanel';
 import { SelectorEditor } from './SelectorEditor';
 import { SnippetEditor } from './SnippetEditor';
 import { SourceEditor } from './SourceEditor';
+import { UpdateEditor } from './UpdateEditor';
 import { MinimiseButton } from '../panels';
 
 const EDITORS = {
@@ -25,6 +26,7 @@ const EDITORS = {
   extractor: ExtractorEditor,
   object: ObjectEditor,
   fillTemplate: FillTemplateEditor,
+  update: UpdateEditor,
   output: OutputEditor,
   connector: ConnectorEditor,
 } as const;

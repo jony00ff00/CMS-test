@@ -8,7 +8,7 @@ import {
   Document, HeadingLevel, ImageRun, LevelFormat, Packer, Paragraph, Table, TableCell, TableRow, TextRun, WidthType,
 } from 'docx';
 import PptxGenJS from 'pptxgenjs';
-import { PNG_BASE64, SAMPLE_CONTENT as content, SAMPLE_DECK, sampleHtml as html, sampleJson as json } from '../src/samples';
+import { PNG_BASE64, SAMPLE_CONTENT as content, SAMPLE_DECK, sampleHtml as html, sampleJson as json, UPDATE_DECK_ORIGINAL, UPDATE_DECK_UPDATED, updatePageHtml, type UpdateDeckSlide } from '../src/samples';
 
 const outDir = join(dirname(fileURLToPath(import.meta.url)), '..', 'tests', 'fixtures');
 
@@ -112,6 +112,27 @@ async function pptx(): Promise<Buffer> {
   return (await pres.write({ outputType: 'nodebuffer' })) as Buffer;
 }
 
+/** A plain deck for the "Update from new version" tests. */
+async function updateDeck(slides: UpdateDeckSlide[]): Promise<Buffer> {
+  const pres = new PptxGenJS();
+  pres.layout = 'LAYOUT_16x9';
+  pres.defineSlideMaster({
+    title: 'TITLE_AND_CONTENT',
+    objects: [
+      { placeholder: { options: { name: 'title', type: 'title', x: 0.5, y: 0.3, w: 9, h: 1 }, text: '' } },
+      { placeholder: { options: { name: 'body', type: 'body', x: 0.5, y: 1.5, w: 9, h: 3.5 }, text: '' } },
+    ],
+  });
+  for (const s of slides) {
+    const slide = pres.addSlide({ masterName: 'TITLE_AND_CONTENT' });
+    slide.addText(s.title, { placeholder: 'title' });
+    if (s.subtitle) slide.addText(s.subtitle, { x: 0.5, y: 2, w: 9, h: 1 });
+    if (s.bullets) slide.addText(s.bullets.map((text) => ({ text, options: { bullet: true, breakLine: true } })), { placeholder: 'body' });
+    if (s.table) slide.addTable(s.table.map((r, i) => r.map((text) => ({ text, options: { bold: i === 0 } }))), { x: 0.5, y: 1.5, w: 9 });
+  }
+  return (await pres.write({ outputType: 'nodebuffer' })) as Buffer;
+}
+
 async function main() {
   mkdirSync(outDir, { recursive: true });
   const files: Record<string, string | Buffer> = {
@@ -119,6 +140,9 @@ async function main() {
     'sample.docx': await docx(),
     'sample.pptx': await pptx(),
     'sample.json': json(),
+    'update-original.pptx': await updateDeck(UPDATE_DECK_ORIGINAL),
+    'update-updated.pptx': await updateDeck(UPDATE_DECK_UPDATED),
+    'update-page.html': updatePageHtml(),
     // Deliberately broken: trailing comma and an unclosed string.
     'sample-invalid.json': '{ "title": "Broken, "articles": [1, 2,] \n',
   };

@@ -51,6 +51,8 @@ const OBJECT_VIEWS = ['Where it goes', 'Result'];
 /** An Object with content from another node can also show just that content. */
 const OBJECT_CONTENT_VIEWS = ['Where it goes', 'Content', 'Result'];
 const EXTRACTOR_VIEWS = ['Pick', 'Kept'];
+/** Update from new version: its result, and what it recognised of the original in the page. */
+const UPDATE_VIEWS = ['Result', 'Recognised'];
 
 /** What comes into a node's input, for the preview: a document, a selection (highlighted) or HTML. */
 function incoming(s: EditorState, nodeId: string, port: string) {
@@ -176,6 +178,25 @@ function previewSource(s: EditorState, view: string | undefined): PreviewSource 
       manualSelectorId: (selected.config as SelectorConfig).mode === 'manual' ? selected.id : undefined,
       message: !input ? 'Connect a document to this Selector.' : (result?.message ?? (input.doc ? undefined : 'Waiting…')),
     };
+  }
+  if (selected?.type === 'update') {
+    const result = s.results[selected.id];
+    const ok = result?.status === 'ok';
+    if (view === 'Recognised') {
+      const page = inputOf(s, selected.id, 'page');
+      const selection = ok ? (result.outputs.recognised as Selection) : undefined;
+      const count = selection?.matches.length ?? 0;
+      return {
+        label: `The page, with what ${nodeLabel(selected)} recognised of the original · ${count} piece${count === 1 ? '' : 's'} of text highlighted`,
+        doc: selection?.document ?? page?.doc,
+        from: page?.from,
+        selection,
+        views: UPDATE_VIEWS,
+        message: !page ? 'Connect the page to Page.' : (result?.message ?? (selection ? undefined : 'Waiting…')),
+      };
+    }
+    const doc = ok ? (result.outputs.document as CmsDocument) : undefined;
+    return { label: `Result of ${nodeLabel(selected)}`, doc, from: { nodeId: selected.id, port: 'document' }, views: UPDATE_VIEWS, message: result?.message ?? 'Waiting…' };
   }
   if (selected && ['documentSource', 'snippet', 'connector', 'extractor', 'fillTemplate'].includes(selected.type)) {
     const result = s.results[selected.id];
