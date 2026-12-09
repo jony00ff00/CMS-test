@@ -187,7 +187,8 @@ function summarize(node: GraphNode, result: NodeResult | undefined): string {
     }
     case 'fillTemplate': {
       if (typeof info.rows !== 'number') return 'Connect a template and content';
-      return `${info.from ? `From ${info.from} · ` : ''}${info.filled} of ${info.rows} row${info.rows === 1 ? '' : 's'} filled`;
+      const sel = typeof info.selections === 'number' ? ` · ${info.selections} selection${info.selections === 1 ? '' : 's'}` : '';
+      return `${info.from ? `From ${info.from} · ` : ''}${info.filled} of ${info.rows} row${info.rows === 1 ? '' : 's'} filled${sel}`;
     }
     case 'update': {
       if (typeof info.changes !== 'number') return 'Connect a page and two versions';

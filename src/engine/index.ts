@@ -30,4 +30,4 @@ export * from './nodes';
  * template helper, …). Project files record it, so an older app (e.g. a browser tab opened before an update) warns
  * instead of quietly making a different page.
  */
-export const ENGINE_VERSION = '0.12.0';
+export const ENGINE_VERSION = '0.13.0';

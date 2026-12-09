@@ -22,6 +22,11 @@ export interface PortDef {
   multiple?: boolean;
   /** Inputs only: the node also runs without this connection (its value is then `undefined`). */
   optional?: boolean;
+  /**
+   * Inputs only: the node gets the id of the node behind each connection in `ctx.sources[port]` (in the same order
+   * as the values), so its settings can name a connection (e.g. a Fill template row using one Selector's matches).
+   */
+  bySource?: boolean;
 }
 
 /** A file the user added to the project. Source nodes refer to it by id. */
@@ -33,7 +38,12 @@ export interface StoredFile extends SourceFile {
 
 export interface EvalContext {
   files: Record<string, StoredFile>;
+  /** For `bySource` inputs: the user's id of the node behind each connection (copies made for variants and merges are named after their original). */
+  sources?: Record<string, string[]>;
 }
+
+/** The user's id of a node, also for the hidden copies made for page variants and merges (`…~<id>`). */
+export const sourceNodeId = (id: string) => id.slice(id.lastIndexOf('~') + 1);
 
 export interface NodeOutput {
   outputs: Record<string, unknown>;
@@ -399,7 +409,8 @@ export class GraphEvaluator {
       return { ...base, status: 'error', message: (err as Error).message, key: '' };
     }
     // In edge order: for inputs that take several connections, the order matters.
-    const inputKeys = incoming.map((e, i) => `${e.targetPort}<-${upstream[i].key}:${e.sourcePort}`);
+    const bySource = (port: string) => !!def.inputs.find((p) => p.name === port)?.bySource;
+    const inputKeys = incoming.map((e, i) => `${e.targetPort}<-${upstream[i].key}:${e.sourcePort}${bySource(e.targetPort) ? `@${sourceNodeId(e.source)}` : ''}`);
     const key = hashValue({ type: node.type, config: node.config, dependencies, inputs: inputKeys });
 
     const failed = upstream.find((r) => r.status === 'error' || r.status === 'blocked');
@@ -414,6 +425,8 @@ export class GraphEvaluator {
         inputs[e.targetPort] = [...((inputs[e.targetPort] as unknown[] | undefined) ?? []), value];
       } else inputs[e.targetPort] = value;
     });
+    const sources: Record<string, string[]> = {};
+    for (const e of incoming) if (bySource(e.targetPort)) (sources[e.targetPort] ??= []).push(sourceNodeId(e.source));
     const missing = def.inputs.filter((p) => !p.optional && !(p.name in inputs));
     if (missing.length) {
       return { ...base, status: 'waiting', message: `Connect the ${missing.map((p) => p.label).join(' and ')} input`, key };
@@ -430,7 +443,7 @@ export class GraphEvaluator {
     const started = performance.now();
     let result: NodeResult;
     try {
-      const out = await def.evaluate(inputs, node.config, ctx);
+      const out = await def.evaluate(inputs, node.config, Object.keys(sources).length ? { ...ctx, sources } : ctx);
       result = {
         status: out.waiting ? 'waiting' : 'ok',
         outputs: out.waiting ? {} : out.outputs,

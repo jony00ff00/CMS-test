@@ -1,5 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { expect, test, type Page } from '@playwright/test';
+import type { GraphEdge, GraphNode } from '../../src/engine';
 import { parseProject, toProjectFile } from '../../src/store/project';
 
 const node = (page: Page, id: string) => page.locator(`.react-flow__node[data-id="${id}"]`);
@@ -7,7 +8,7 @@ const inspector = (page: Page) => page.getByRole('complementary', { name: 'Inspe
 const preview = (page: Page) => page.frameLocator('iframe[title="Output preview"]');
 
 /** The scrolly example's two sources (code and Word text) feeding one empty Fill template node, and an Output. */
-function project() {
+function project(extra: { nodes?: GraphNode[]; edges?: GraphEdge[] } = {}) {
   const { project } = parseProject(readFileSync('examples/ge16-scrolly.node-cms.json', 'utf8'));
   const sources = project.graph.nodes.filter((n) => n.type === 'documentSource');
   const graph = {
@@ -16,11 +17,13 @@ function project() {
       { ...sources.find((n) => n.id === 'text')!, position: { x: 0, y: 220 } },
       { id: 'fill', type: 'fillTemplate', config: { rows: [] }, position: { x: 320, y: 100 } },
       { id: 'page', type: 'output', config: { format: 'html', fullDocument: true, inlineAssets: true }, position: { x: 640, y: 100 } },
+      ...(extra.nodes ?? []),
     ],
     edges: [
       { id: 'e1', source: 'code', sourcePort: 'document', target: 'fill', targetPort: 'template' },
       { id: 'e2', source: 'text', sourcePort: 'document', target: 'fill', targetPort: 'content' },
       { id: 'e3', source: 'fill', sourcePort: 'document', target: 'page', targetPort: 'document' },
+      ...(extra.edges ?? []),
     ],
   };
   const file = toProjectFile({ ...project, graph });
@@ -92,4 +95,46 @@ test('Fill template: rows by name, a repeat that follows the Word steps', async 
   await expect(node(page, 'page')).not.toContainText('problem');
   await node(page, 'page').click();
   await expect(download).toBeEnabled();
+});
+
+test('Fill template: slots and content from Selectors connected to Selections', async ({ page }) => {
+  page.on('pageerror', (err) => {
+    throw err;
+  });
+  // Two Selectors: the headline in the page's code, the Word "Title" paragraph; both into Selections.
+  const selector = (id: string, name: string, css: string, y: number) => ({ id, type: 'selector', name, config: { mode: 'css', selector: css }, position: { x: 160, y } });
+  await page.goto('/');
+  await page.getByLabel('Project file').setInputFiles(
+    project({
+      nodes: [selector('headline', 'Headline slot', '.gs-headline', -160), selector('title', 'Word title', '.title', 420)],
+      edges: [
+        { id: 's1', source: 'code', sourcePort: 'document', target: 'headline', targetPort: 'document' },
+        { id: 's2', source: 'text', sourcePort: 'document', target: 'title', targetPort: 'document' },
+        { id: 's3', source: 'headline', sourcePort: 'selection', target: 'fill', targetPort: 'selections' },
+        { id: 's4', source: 'title', sourcePort: 'selection', target: 'fill', targetPort: 'selections' },
+      ],
+    }),
+  );
+  await node(page, 'fill').click();
+  await expect(inspector(page).getByRole('note').filter({ hasText: 'Selections:' })).toHaveText('Selections: Headline slot, Word title');
+
+  await inspector(page).getByRole('button', { name: 'Add slot', exact: true }).click();
+  const row = inspector(page).getByRole('list', { name: 'Rows' }).getByRole('listitem').first();
+  await row.getByLabel('Slots by').selectOption({ label: 'Matches of Headline slot' });
+  await expect(row.getByText('the matches of Headline slot in the template')).toBeVisible();
+  await row.getByRole('combobox', { name: 'From the content', exact: true }).selectOption({ label: 'Matches of Word title' });
+  await expect(row.getByRole('status')).toHaveText('1 slot · 1 match · filled');
+  await expect(node(page, 'fill')).toContainText('1 of 1 row filled · 2 selections');
+  await page.screenshot({ path: 'test-results/fill-template-selections.png' });
+
+  await node(page, 'page').click();
+  const headline = preview(page).locator('.gs-headline');
+  await expect(headline).toHaveCount(1);
+  await expect(headline).not.toHaveText('Hung by design');
+  await expect(headline).not.toHaveClass(/cms-fill/);
+
+  // Back to CSS: the CSS field returns.
+  await node(page, 'fill').click();
+  await row.getByLabel('Slots by').selectOption({ label: 'By CSS' });
+  await expect(row.getByLabel('Slot in the template')).toBeVisible();
 });

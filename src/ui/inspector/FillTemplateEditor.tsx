@@ -1,9 +1,11 @@
 import type { ReactNode } from 'react';
+import { createContext, useContext } from 'react';
 import {
-  isRepeatRow, suggestFillRows, type CmsDocument, type FillReport, type FillRepeatRow, type FillRow, type FillSlotRow, type FillTemplateNodeConfig,
+  fillUsesContent, isRepeatRow, suggestFillRows, type CmsDocument, type FillReport, type FillRepeatRow, type FillRow, type FillSlotRow, type FillTemplateNodeConfig,
   type GraphNode, type SelectorConfig,
 } from '../../engine';
 import { editorStore, useEditor } from '../../store/editor-store';
+import { nodeLabel } from '../node-label';
 import { useInputDocument } from './SelectorEditor';
 import { CheckboxField } from './fields';
 
@@ -15,6 +17,17 @@ const SOURCE_MODES: { value: SourceMode; label: string }[] = [
   { value: 'regex', label: 'Text pattern' },
   { value: 'all', label: 'Everything' },
 ];
+
+/** The Selectors connected to the node's Selections input: rows can use their matches as slots or as content. */
+interface ConnectedSelection {
+  id: string;
+  label: string;
+}
+const Connected = createContext<ConnectedSelection[]>([]);
+
+/** Messages name connected Selectors by node id: show their names instead. */
+const withNames = (text: string, inputs: ConnectedSelection[]) =>
+  inputs.reduce((t, i) => t.split(`“${i.id}”`).join(`“${i.label}”`), text);
 
 let rowCounter = 0;
 const newId = (rows: FillRow[]) => {
@@ -37,24 +50,47 @@ export function FillTemplateEditor({ node }: { node: GraphNode }) {
     return (value as { kind?: string; document?: CmsDocument } | undefined)?.kind === 'selection' ? (value as { document: CmsDocument }).document : (value as CmsDocument | undefined);
   });
   const report = useEditor((s) => s.results[node.id]?.outputs.report as FillReport[] | undefined);
+  const connectedKey = useEditor((s) =>
+    s.graph.edges
+      .filter((e) => e.target === node.id && e.targetPort === 'selections')
+      .map((e) => {
+        const source = s.graph.nodes.find((n) => n.id === e.source);
+        return `${e.source}\u0000${source ? nodeLabel(source) : e.source}`;
+      })
+      .join('\u0001'),
+  );
+  const connected: ConnectedSelection[] = connectedKey
+    ? connectedKey.split('\u0001').map((x) => {
+        const [id, label] = x.split('\u0000');
+        return { id, label };
+      })
+    : [];
+  const needsContent = !rows.length || fillUsesContent(rows);
   const setRows = (next: FillRow[] | ((rows: FillRow[]) => FillRow[])) =>
     editorStore.getState().updateConfig<FillTemplateNodeConfig>(node.id, (c) => ({ ...c, rows: typeof next === 'function' ? next(c.rows ?? []) : next }));
   const suggestions = template && content && typeof content === 'object' && 'tree' in content ? suggestFillRows(template, content, rows) : [];
 
+  const missingContent = !content && needsContent;
   return (
-    <>
+    <Connected.Provider value={connected}>
       <p className="muted small">
         Each row fills a slot in the <strong>Template</strong> (CSS) with content from the <strong>Content</strong>. A
         repeat row makes one copy of a template element per item of the content (e.g. a step card per “Step”
-        heading), so the page follows the text when steps are added or removed.
+        heading), so the page follows the text when steps are added or removed. Selectors connected to{' '}
+        <strong>Selections</strong> can give a row its slots (their matches in the template) or its content.
       </p>
-      {(!template || !content) && (
+      {(!template || missingContent) && (
         <p className="hint warn-text">
           Connect {!template ? <strong>Template</strong> : null}
-          {!template && !content ? ' and ' : null}
-          {!content ? <strong>Content</strong> : null}: the page’s code and the document with the text.
+          {!template && missingContent ? ' and ' : null}
+          {missingContent ? <strong>Content</strong> : null}: the page’s code and the document with the text.
         </p>
       )}
+      <p className="hint fill-connected" role="note">
+        {connected.length
+          ? <>Selections: {connected.map((c) => c.label).join(', ')}</>
+          : 'Connect Selectors to Selections to use their matches in the rows.'}
+      </p>
       <div className="button-row">
         <button
           type="button"
@@ -104,7 +140,7 @@ export function FillTemplateEditor({ node }: { node: GraphNode }) {
         hint="Off: the template’s own CSS decides the look."
         onChange={(styles) => editorStore.getState().updateConfig<FillTemplateNodeConfig>(node.id, (c) => ({ ...c, styles: styles || undefined }))}
       />
-    </>
+    </Connected.Provider>
   );
 }
 
@@ -147,15 +183,67 @@ function Inline({ label, children }: { label: string; children: () => ReactNode 
   );
 }
 
+/**
+ * CSS, or the matches of a connected Selector, for the template side of a row (its slots or the element to repeat).
+ * The choice shows only while Selectors are connected to Selections (or the row still names one).
+ */
+function TemplatePicker({ label, chooser, css, input, placeholder, onChange }: {
+  label: string;
+  /** The choice's own name (it must not contain `label`, which names the CSS field). */
+  chooser: string;
+  css: string;
+  input?: string;
+  placeholder: string;
+  onChange: (v: { css: string; input?: string }) => void;
+}) {
+  const connected = useContext(Connected);
+  const gone = input && !connected.some((c) => c.id === input);
+  const picked = connected.find((c) => c.id === input);
+  return (
+    <div className="fill-source">
+      {(connected.length > 0 || input) && (
+        <select aria-label={chooser} value={input ? `input:${input}` : 'css'} onChange={(e) => onChange({ css, input: e.target.value === 'css' ? undefined : e.target.value.slice(6) })}>
+          <option value="css">By CSS</option>
+          {connected.map((c) => (
+            <option key={c.id} value={`input:${c.id}`}>
+              Matches of {c.label}
+            </option>
+          ))}
+          {gone && <option value={`input:${input}`}>Matches of {input} (not connected)</option>}
+        </select>
+      )}
+      {input ? (
+        <p className="hint fill-input-note">
+          {label}: the matches of <strong>{picked?.label ?? input}</strong>
+          {gone ? ' (not connected to Selections)' : ' in the template'}
+        </p>
+      ) : (
+        <Inline label={label}>
+          {() => <input type="text" className="mono" spellCheck={false} placeholder={placeholder} value={css} onChange={(e) => onChange({ css: e.target.value })} />}
+        </Inline>
+      )}
+    </div>
+  );
+}
+
 function SlotRowFields({ row, report, onChange, inRepeat }: { row: FillSlotRow; report?: FillReport; onChange: (row: FillSlotRow) => void; inRepeat?: boolean }) {
   return (
     <div className="fill-row">
-      <Inline label={inRepeat ? 'Slot in each copy' : 'Slot in the template'}>
-        {() => (
-          <input type="text" className="mono" spellCheck={false} placeholder=".kicker" value={row.slot} onChange={(e) => onChange({ ...row, slot: e.target.value })} />
-        )}
-      </Inline>
-      <SourceFields label={inRepeat ? 'From each item' : 'From the content'} value={row.from} onChange={(from) => onChange({ ...row, from })} />
+      <TemplatePicker
+        label={inRepeat ? 'Slot in each copy' : 'Slot in the template'}
+        chooser="Slots by"
+        css={row.slot}
+        input={row.slotInput}
+        placeholder=".kicker"
+        onChange={({ css, input }) => onChange({ ...row, slot: css, slotInput: input })}
+      />
+      <SourceFields
+        label={inRepeat ? 'From each item' : 'From the content'}
+        value={row.from}
+        onChange={(from) => onChange({ ...row, from, fromInput: undefined })}
+        input={row.fromInput}
+        onInput={(fromInput) => onChange({ ...row, fromInput })}
+      />
       <div className="fill-row-options">
         <label className="fill-check">
           <input type="checkbox" checked={row.target === 'element'} onChange={(e) => onChange({ ...row, target: e.target.checked ? 'element' : undefined })} />
@@ -177,12 +265,21 @@ function RepeatRowFields({ row, report, onChange }: { row: FillRepeatRow; report
   const num = (v: string) => (v.trim() === '' || Number.isNaN(Number(v)) ? undefined : Math.max(0, Math.round(Number(v))));
   return (
     <div className="fill-row fill-repeat">
-      <Inline label="Template element to repeat">
-        {() => (
-          <input type="text" className="mono" spellCheck={false} placeholder=".step" value={row.repeat} onChange={(e) => onChange({ ...row, repeat: e.target.value })} />
-        )}
-      </Inline>
-      <SourceFields label="One copy per" value={row.items} onChange={(items) => onChange({ ...row, items })} />
+      <TemplatePicker
+        label="Template element to repeat"
+        chooser="Elements to repeat by"
+        css={row.repeat}
+        input={row.repeatInput}
+        placeholder=".step"
+        onChange={({ css, input }) => onChange({ ...row, repeat: css, repeatInput: input })}
+      />
+      <SourceFields
+        label="One copy per"
+        value={row.items}
+        onChange={(items) => onChange({ ...row, items, itemsInput: undefined })}
+        input={row.itemsInput}
+        onInput={(itemsInput) => onChange({ ...row, itemsInput })}
+      />
       <div className="fill-row-options">
         <Inline label="At least">
           {() => <input type="number" min={0} className="fill-count" value={row.min ?? ''} onChange={(e) => onChange({ ...row, min: num(e.target.value) })} />}
@@ -218,8 +315,20 @@ function RepeatRowFields({ row, report, onChange }: { row: FillRepeatRow; report
   );
 }
 
-/** Where content comes from: a few Selector modes in one line. */
-export function SourceFields({ label, value, onChange }: { label: string; value: SelectorConfig; onChange: (v: SelectorConfig) => void }) {
+/**
+ * Where content comes from: a few Selector modes in one line, or (with `onInput`, in a Fill template) the matches of a
+ * Selector connected to its Selections input.
+ */
+export function SourceFields({ label, value, onChange, input, onInput }: {
+  label: string;
+  value: SelectorConfig;
+  onChange: (v: SelectorConfig) => void;
+  input?: string;
+  onInput?: (id: string) => void;
+}) {
+  const connected = useContext(Connected);
+  const offered = onInput ? connected : [];
+  const gone = input && !offered.some((c) => c.id === input);
   const mode = (SOURCE_MODES.some((m) => m.value === value.mode) ? value.mode : 'css') as SourceMode;
   const setMode = (m: SourceMode) =>
     onChange(
@@ -229,19 +338,28 @@ export function SourceFields({ label, value, onChange }: { label: string; value:
     <div className="fill-source">
       <Inline label={label}>
         {() => (
-          <select value={mode} onChange={(e) => setMode(e.target.value as SourceMode)}>
+          <select
+            value={input ? `input:${input}` : mode}
+            onChange={(e) => (e.target.value.startsWith('input:') ? onInput?.(e.target.value.slice(6)) : setMode(e.target.value as SourceMode))}
+          >
             {SOURCE_MODES.map((m) => (
               <option key={m.value} value={m.value}>
                 {m.label}
               </option>
             ))}
+            {offered.map((c) => (
+              <option key={c.id} value={`input:${c.id}`}>
+                Matches of {c.label}
+              </option>
+            ))}
+            {gone && <option value={`input:${input}`}>Matches of {input} (not connected)</option>}
           </select>
         )}
       </Inline>
-      {value.mode === 'css' && (
+      {input ? null : value.mode === 'css' && (
         <input type="text" className="mono" aria-label={`${label}: CSS`} spellCheck={false} placeholder=".title" value={value.selector} onChange={(e) => onChange({ ...value, selector: e.target.value })} />
       )}
-      {value.mode === 'heading' && (
+      {!input && value.mode === 'heading' && (
         <>
           <input type="text" aria-label={`${label}: heading text`} placeholder="Heading contains…" value={value.text} onChange={(e) => onChange({ ...value, text: e.target.value })} />
           <label className="fill-check">
@@ -250,7 +368,7 @@ export function SourceFields({ label, value, onChange }: { label: string; value:
           </label>
         </>
       )}
-      {value.mode === 'regex' && (
+      {!input && value.mode === 'regex' && (
         <input type="text" className="mono" aria-label={`${label}: pattern`} spellCheck={false} placeholder="Pattern" value={value.pattern} onChange={(e) => onChange({ ...value, pattern: e.target.value })} />
       )}
     </div>
@@ -258,13 +376,14 @@ export function SourceFields({ label, value, onChange }: { label: string; value:
 }
 
 function RowStatus({ report, noun, items }: { report?: FillReport; noun: string; items?: boolean }) {
+  const connected = useContext(Connected);
   if (!report) return null;
   const n = (k: number, word: string) => `${k} ${word}${k === 1 ? '' : 's'}`;
   const text = items ? `${n(report.matches, 'item')} · ${n(report.slots, noun)} in the template` : `${n(report.slots, noun)} · ${n(report.matches, 'match')}${report.filled ? ' · filled' : ''}`;
   return (
     <p className={`hint fill-status${report.problem ? ' is-problem' : report.warning ? ' warn-text' : ''}`} role="status">
       {text}
-      {(report.problem ?? report.warning) && <> — {report.problem ?? report.warning}</>}
+      {(report.problem ?? report.warning) && <> — {withNames(report.problem ?? report.warning ?? '', connected)}</>}
     </p>
   );
 }

@@ -260,7 +260,17 @@ Snippet nodes wrap or add to those parts, and Output previews or exports the res
   (keeps its attributes, e.g. `data-step`), extra items copy the last one, elements without an item go; the clones
   take the first element's place. Outputs `document` and `report` (not a port: `FillReport` per row, `rows` of a
   repeat for its first item); `problems` for required rows and item counts (`expectation`), warnings otherwise.
-  Waits while there are no rows. `suggestFillRows` ("Match by name"): template class = content class, or ends with
+  Waits while there are no rows. Input `selections` (port type selection, `multiple`, optional, `bySource`: any number of
+  Selectors): a row names one by node id, `slotInput` / `repeatInput` (its matches in the template are the slots / the
+  elements to repeat: `markSlots` gives every such selection's matches a class `cms-fill-<n>` in one `applySnippet`, so
+  they survive the template changing and repeat cloning; `unmark` takes the classes and bare spans out at the end; a
+  selection of another document than the template, or not connected, is a problem when required, else a warning) and
+  `fromInput` / `itemsInput` (its matches are the content, from any document; inside a repeat only those within the item,
+  when it selected in the items' document). `content` is optional when no row reads it (`fillUsesContent`); info
+  `selections`; a connected Selector no row uses warns. `PortDef.bySource`: the evaluator passes the user's node id of
+  each connection in `ctx.sources[port]` (`sourceNodeId` strips variant / merge copy prefixes) and puts it in the cache
+  key. Inspector: "Slots by" / "Elements to repeat by" (`TemplatePicker`, shown once Selectors are connected) and
+  "Matches of <name>" options in `SourceFields` (`onInput`); messages show node names (`withNames`). `suggestFillRows` ("Match by name"): template class = content class, or ends with
   `-<class>`, or `data-slot` = class. Inspector `FillTemplateEditor.tsx` (Match by name, Add slot, Add repeat, rows
   with ↑ ↓ ×, a status line each from the report). Colour lime (`--node-fill`). The scrolly example's page comes out
   the same from one Fill template node (kicker, dek, title, repeat `.gs-step` per "Step" heading section, footer);
@@ -579,7 +589,7 @@ Word file; the JSON example button was removed), examples rebuilt on Fill templa
 (a hand-made page updated from two versions of its source: units, diff, locate, apply changed / removed, added text and
 slides copied from the page's own elements, pick a place, Changes view, Simple view flow with "new baseline", example;
 Selectors into its inputs), upright layout (palette on top, inspector and preview in a dock at the bottom; phones
-stacked). Ideas for later: merge node, subgraphs, evaluation in a Web Worker,
+stacked), Fill template slots and content from connected Selectors. Ideas for later: merge node, subgraphs, evaluation in a Web Worker,
 dark mode, rich-text JSON formats (ProseMirror, Portable Text).
 
 ## Deployment

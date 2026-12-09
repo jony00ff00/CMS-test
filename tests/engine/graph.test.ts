@@ -62,7 +62,7 @@ describe('node registry', () => {
       ['snippet', ['any'], ['document']],
       ['extractor', ['document'], ['document']],
       ['object', ['any', 'any'], ['document']],
-      ['fillTemplate', ['document', 'any'], ['document']],
+      ['fillTemplate', ['document', 'any', 'selection'], ['document']],
       ['update', ['any', 'any', 'any'], ['document']],
       ['output', ['document'], ['html', 'result']],
       ['connector', ['any'], ['document', 'selection', 'html', 'result']],
