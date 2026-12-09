@@ -17,7 +17,9 @@ A visual, node-based CMS that runs entirely in the browser:
   clicking in the preview). What it cannot do safely (text it cannot find, text the page words differently) is listed
   as a problem, with **Skip** / **Apply anyway**; its preview’s **Changes** view shows what changed and **Recognised**
   which parts of the page it matched. In the Simple view the changes are listed under Additions, and **Make this the
-  new baseline** keeps the result as the page for the next version. Try it with **Update a page**.
+  new baseline** keeps the result as the page for the next version. Each input also takes a **Selector**: connect
+  one to **Page** to update only that part of the page, or to the versions to compare only some slides. Try it with
+  **Update a page**.
 
 The project is saved in the browser, can be saved and opened as a project file, and has undo and redo.
 

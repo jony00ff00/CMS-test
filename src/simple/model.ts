@@ -183,6 +183,25 @@ export function pagesAfter(graph: Graph, nodeId: string): GraphNode[] {
 const incoming = (graph: Graph, id: string, port?: string) => graph.edges.filter((e) => e.target === id && (!port || e.targetPort === port));
 const nodeById = (graph: Graph, id: string) => graph.nodes.find((n) => n.id === id);
 
+/** Nodes that pass on part of a document (an Update input may come through one of them). */
+const PASSES_ON = new Set(['selector', 'extractor', 'connector']);
+
+/**
+ * The Document Source behind an input of a node: straight, or through Selectors, Extractors or Connectors (e.g. a
+ * Selector picking the part of the page an Update changes).
+ */
+export function documentSourceInto(graph: Graph, nodeId: string, port: string): GraphNode | undefined {
+  let edge = graph.edges.find((e) => e.target === nodeId && e.targetPort === port);
+  for (let hops = 0; edge && hops < 10; hops++) {
+    const from = nodeById(graph, edge.source);
+    if (!from || from.type === 'documentSource') return from;
+    if (!PASSES_ON.has(from.type)) return undefined;
+    const id = from.id;
+    edge = graph.edges.find((e) => e.target === id);
+  }
+  return undefined;
+}
+
 export function describeProject(graph: Graph, results: Results, files: Record<string, StoredFile> = {}): ProjectSummary {
   const order = safeOrder(graph);
   const outputs = order.filter((n) => n.type === 'output');
@@ -276,6 +295,16 @@ const KIND_WORDS: Record<DocKind, string> = { html: 'HTML', docx: 'Word', pptx: 
 
 function documentRole(graph: Graph, node: GraphNode, kind: DocKind): Pick<SimpleDocument, 'role' | 'roleKind'> {
   const out = graph.edges.filter((e) => e.source === node.id);
+  // Into an Update through a Selector (or Extractor / Connector): the same role.
+  for (const t of graph.nodes) {
+    if (t.type !== 'update') continue;
+    for (const port of ['page', 'original', 'updated']) {
+      if (graph.edges.some((e) => e.source === node.id && e.target === t.id)) continue;
+      if (documentSourceInto(graph, t.id, port)?.id !== node.id) continue;
+      if (port === 'page') return { role: 'Page (made by hand)', roleKind: 'main' };
+      return { role: `${port === 'original' ? 'Original version' : 'New version'} (${KIND_WORDS[kind]})`, roleKind: 'content' };
+    }
+  }
   for (const e of out) {
     const target = nodeById(graph, e.target);
     if (target?.type === 'fillTemplate' && e.targetPort === 'template') return { role: 'Page code (HTML template)', roleKind: 'template' };

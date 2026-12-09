@@ -67,4 +67,32 @@ describe('Simple view: Update from new version', () => {
     expect(s.update?.applied).toBe(13);
     expect(s.pages[0]).toMatchObject({ name: 'Updated page', strict: true, downloadable: false });
   });
+
+  it('a Selector between the page and the update: same roles, and the baseline still replaces the page file', async () => {
+    const store = await openExample('update-from-deck');
+    const g = store.getState().graph;
+    const pageEdge = g.edges.find((e) => e.target === 'update' && e.targetPort === 'page')!;
+    const graph = {
+      ...g,
+      nodes: [...g.nodes, { id: 'part', type: 'selector', name: 'Goals only', config: { mode: 'heading', text: 'This year’s goals' }, position: { x: 200, y: 0 } }],
+      edges: [
+        ...g.edges.filter((e) => e !== pageEdge),
+        { id: 'p1', source: pageEdge.source, sourcePort: 'document', target: 'part', targetPort: 'document' },
+        { id: 'p2', source: 'part', sourcePort: 'selection', target: 'update', targetPort: 'page' },
+      ],
+    };
+    store.getState().applyGraph(graph);
+    await store.getState().whenIdle();
+    const s = summaryOf(store);
+    expect(s.documents.map((d) => d.role)).toEqual(['Page (made by hand)', 'Original version (PowerPoint)', 'New version (PowerPoint)']);
+    // Only the goals were changed; the rest of the deck's changes are outside the selection, not problems.
+    expect(s.update?.problems).toBe(0);
+    const html = store.getState().baseResults.result.outputs.html as string;
+    expect(html).toContain('Spring meeting, March 2026');
+    const doc = store.getState().baseResults.update.outputs.document as CmsDocument;
+    const file = storeFile('garden-club-page.html', serialize(doc, { fullDocument: true, inlineAssets: true }));
+    const next = makeNewBaseline(store.getState().graph, 'update', file)!;
+    expect(next.nodes.find((n) => n.id === pageEdge.source)?.config).toMatchObject({ fileId: file.id });
+    expect(next.edges.some((e) => e.source === 'part' && e.target === 'update')).toBe(true);
+  });
 });

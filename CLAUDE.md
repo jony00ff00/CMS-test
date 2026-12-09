@@ -135,7 +135,7 @@ Snippet nodes wrap or add to those parts, and Output previews or exports the res
   "N problems before this page" (· download off) on Outputs, "Problems" / "Problems before this page" lists in the
   result panel (`UpstreamProblems`: click selects the node), Selector inspector "Expected matches", the Output's
   "Don't download while there are problems", and "⚠ N problems on this page. Show" in the preview (`PageProblems`).
-- `update/` ("Update from new version", engine 0.11.0): a page made by hand from a document, brought up to date with a
+- `update/` ("Update from new version", engine 0.11.0; Selector inputs 0.12.0): a page made by hand from a document, brought up to date with a
   new version of that document. `normalize.ts`: `normalizeText` (lower case, plain quotes / dashes, one space, no
   bullets or invisible characters; `map` back to the original offsets, `normalizedOffset`), `tokenize`, `wordDiff`
   (word-level `TextOp`s: changes separated by whitespace or one punctuation mark are one). `units.ts`:
@@ -166,7 +166,14 @@ Snippet nodes wrap or add to those parts, and Output previews or exports the res
   the original was found. Returns `changes` (`UpdateChange`), `recognised` (a Selection of the page, for the
   preview), `changed` (a Selection of the result: the new text of applied changes), `found` / `units`. Node `update`
   (`nodes/update.ts`): inputs `page`, `original`, `updated` (documents); outputs `document` plus `report`,
-  `recognised` and `changed` (not ports); info `changes`, `applied`, `found`, `units`, `unchanged`. Fixtures `update-original.pptx`, `update-updated.pptx`, `update-page.html` (`UPDATE_DECK_*`,
+  `recognised` and `changed` (not ports); info `changes`, `applied`, `found`, `units`, `unchanged`. Its inputs are
+  port type `any` (engine 0.12.0): a Selection at `original` / `updated` compares only what it picked
+  (`documentFromSelection` with context, so slides stay slides); a Selection at `page` changes only its matches:
+  `UpdateOptions.scope` (text ranges of the page): units found outside it, and changes next to them, are `not-in-page`
+  ("Outside the selected part of the page: left as it is", not problems), new text goes only inside a range (next to
+  the selected element itself is outside); info `pageParts`, `outside`. Simple view: `documentSourceInto(graph, id,
+  port)` (`simple/model.ts`) finds the Document Source behind an input through Selectors / Extractors / Connectors, for
+  the roles and `makeNewBaseline`. Fixtures `update-original.pptx`, `update-updated.pptx`, `update-page.html` (`UPDATE_DECK_*`,
   `updatePageHtml` in `samples.ts`); tests `tests/engine/update.test.ts`, `tests/e2e/update-node.spec.ts` (node editor
   with Move, and the Simple view flow with the new baseline).
 - `library.ts`: `SnippetLibrary` (id → versions, oldest first). `addVersion` numbers versions; saved versions
@@ -558,7 +565,8 @@ image selection (Images mode, click an image in the preview), notes on the canva
 problems (expectations), Replace node, Object text and Object without a Point, Position node, one Insert node (Object, Replace and Position merged; several items), groups above other nodes, trusted HTML code, Replace inside / match by match, scrolly examples (combined, and from the text alone), "Two outputs" example (static and interactive pages from one
 Word file; the JSON example button was removed), examples rebuilt on Fill template and page variants + Insert items, the scrolly example's static page, the Simple view (documents · additions · pages without nodes, Start from), Update from new version U1–U7
 (a hand-made page updated from two versions of its source: units, diff, locate, apply changed / removed, added text and
-slides copied from the page's own elements, pick a place, Changes view, Simple view flow with "new baseline", example). Ideas for later: merge node, subgraphs, evaluation in a Web Worker,
+slides copied from the page's own elements, pick a place, Changes view, Simple view flow with "new baseline", example;
+Selectors into its inputs). Ideas for later: merge node, subgraphs, evaluation in a Web Worker,
 dark mode, rich-text JSON formats (ProseMirror, Portable Text).
 
 ## Deployment

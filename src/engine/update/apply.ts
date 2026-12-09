@@ -2,7 +2,7 @@
 import type { Element, ElementContent, Nodes, Root, Text } from 'hast';
 import { buildTextIndex, locate, nodeAtPath, type TextIndex } from '../document';
 import { resolveAnchor } from '../anchors';
-import { enclosingBlock, indexDocument, type DocIndex } from '../doc-index';
+import { elementMatch, enclosingBlock, indexDocument, rangeOf, type DocIndex } from '../doc-index';
 import type { InsertionPoint } from '../insert';
 import type { CmsDocument, Selection } from '../types';
 import { clearOtherText, copyElement, fillText, hasKeptContent, insertNextTo, NEVER_REMOVE, ownBlock, slideContainer } from './add';
@@ -58,6 +58,11 @@ export interface UpdateOptions {
   /** remove (default): text removed from the deck goes from the page; report: only list it. */
   removed?: 'remove' | 'report';
   decisions?: Record<string, UpdateDecision>;
+  /**
+   * Only these parts of the page (text index ranges, e.g. what a Selector picked) are changed; the rest of the page stays
+   * as it is. Changes whose text is found only outside them are reported as outside the selection, not as problems.
+   */
+  scope?: { start: number; end: number }[];
 }
 
 export interface UpdateResult {
@@ -104,7 +109,18 @@ export function updateFromVersion(page: CmsDocument, original: CmsDocument, upda
   const text = pageText(index.text);
   const located = locateUnits(text, a.units);
   const where = new Map<Unit, Location>();
-  located.forEach((l, k) => l && where.set(a.units[k], l));
+  // Found, but outside the part of the page to change: left alone.
+  const outside = new Set<Unit>();
+  const inScope = (l: Location) => !options.scope || options.scope.some((r) => l.start >= r.start && l.end <= r.end);
+  located.forEach((l, k) => {
+    if (!l) return;
+    if (inScope(l)) where.set(a.units[k], l);
+    else {
+      outside.add(a.units[k]);
+      located[k] = undefined;
+    }
+  });
+  const OUTSIDE = 'Outside the selected part of the page: left as it is';
 
   const edits: TextEdit[] = [];
   const removeBlocks: Element[] = [];
@@ -125,12 +141,22 @@ export function updateFromVersion(page: CmsDocument, original: CmsDocument, upda
       continue;
     }
     if (change.kind === 'added') {
+      // Next to text outside the selected part: it belongs there, so it is left out too.
+      const near = [change.after, change.before].filter((u): u is Unit => !!u);
+      if (near.length && near.every((u) => outside.has(u))) {
+        changes.push({ ...base, status: 'not-in-page', message: OUTSIDE });
+        continue;
+      }
       // Placed below, once every removal is known (a new bullet never goes next to one that is going).
       changes.push({ ...base, status: 'not-placed', message: 'New text: not added to the page' });
       added.push({ change, report: changes[changes.length - 1] });
       continue;
     }
     const loc = where.get(change.old);
+    if (!loc && outside.has(change.old)) {
+      changes.push({ ...base, status: 'not-in-page', message: OUTSIDE });
+      continue;
+    }
     if (!loc) {
       if (change.kind === 'removed') changes.push({ ...base, status: 'not-in-page', message: 'Removed; the page does not have it' });
       else changes.push({ ...base, status: 'not-found', message: 'Not found in the page' });
@@ -179,7 +205,19 @@ export function updateFromVersion(page: CmsDocument, original: CmsDocument, upda
   }
 
   // New text: where it goes is worked out on the page as it was (paths and offsets), then added last.
-  const insertions = planAdditions({ ix, text, diff, units: a.units, where, removedUnits, minConfidence, decisions, added });
+  let insertions = planAdditions({ ix, text, diff, units: a.units, where, removedUnits, minConfidence, decisions, added });
+  // Only a part of the page is changed: new text goes only inside it (next to the selected element itself is outside).
+  if (options.scope) {
+    const scope = options.scope;
+    const paths = elementPaths(tree);
+    insertions = insertions.filter((ins) => {
+      const path = paths.get(ins.target);
+      const r = path && rangeOf(ix, elementMatch(path));
+      const inside = !!r && scope.some((s) => s.start <= r.start && r.end <= s.end && !(s.start === r.start && s.end === r.end));
+      if (!inside) for (const { report } of ins.reports) Object.assign(report, { status: 'not-in-page', message: OUTSIDE });
+      return inside;
+    });
+  }
   // Text first (by offsets), then new elements (next to elements, maybe one that goes: new text in its place), then removals.
   applyTextEdits(index, edits, warnings);
   for (const ins of insertions) {
@@ -190,7 +228,9 @@ export function updateFromVersion(page: CmsDocument, original: CmsDocument, upda
   removeElements(tree, removeBlocks);
 
   const found = located.filter(Boolean).length;
-  if (a.units.length >= 5 && found / a.units.length < 0.3) {
+  if (options.scope && !found) {
+    warnings.push('None of the original’s text was found in the selected part of the page');
+  } else if (!options.scope && a.units.length >= 5 && found / a.units.length < 0.3) {
     warnings.push(`Only ${found} of the original’s ${a.units.length} pieces of text were found in the page: is it the page made from this document?`);
   }
   const recognised: Selection = {
@@ -228,6 +268,20 @@ export function updateFromVersion(page: CmsDocument, original: CmsDocument, upda
     warnings,
     problems: problemsOf(changes),
   };
+}
+
+/** Every element of a tree with its path (child indexes from the root). */
+function elementPaths(root: Root): Map<Element, number[]> {
+  const out = new Map<Element, number[]>();
+  const walk = (node: Root | Element, path: number[]) =>
+    node.children.forEach((child, i) => {
+      if (child.type !== 'element') return;
+      const p = [...path, i];
+      out.set(child, p);
+      walk(child, p);
+    });
+  walk(root, []);
+  return out;
 }
 
 /** The page's whole line (block) around a range. */

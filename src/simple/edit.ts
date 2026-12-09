@@ -6,7 +6,7 @@ import {
   type ObjectNodeConfig, type OutputConfig, type SelectorConfig, type StoredFile, type FillRow, type UpdateDecision, type UpdateNodeConfig,
 } from '../engine';
 import { pruneGroups } from '../store/groups';
-import { docKind, pagesAfter } from './model';
+import { docKind, documentSourceInto, pagesAfter } from './model';
 
 export type ItemContent = InsertItem['content'];
 
@@ -406,7 +406,8 @@ export function setUpdateDecision(graph: Graph, nodeId: string, key: string, dec
  * the original, so the next new version is compared with this one. Decisions are cleared (they were for these changes).
  */
 export function makeNewBaseline(graph: Graph, updateId: string, page: StoredFile): Graph | undefined {
-  const into = (port: string) => graph.edges.find((e) => e.target === updateId && e.targetPort === port)?.source;
+  // The Document Sources behind the inputs (straight, or through a Selector picking part of them).
+  const into = (port: string) => documentSourceInto(graph, updateId, port)?.id;
   const pageId = into('page');
   const originalId = into('original');
   const updated = graph.nodes.find((n) => n.id === into('updated'));

@@ -40,7 +40,9 @@ export function UpdateEditor({ node }: { node: GraphNode }) {
       <p className="muted small">
         Compares the <strong>Original</strong> with the <strong>New version</strong> (e.g. two versions of a deck) and
         makes the same changes in the <strong>Page</strong>, a page made by hand from the original. Only the changed
-        words are touched: the page’s own markup, scripts and extra text stay as they are.
+        words are touched: the page’s own markup, scripts and extra text stay as they are. Each input also takes a
+        Selector: at <strong>Page</strong>, only what it picks is changed; at the versions, only what it picks (e.g. some
+        slides) is compared.
       </p>
       {missing.length > 0 && (
         <p className="hint warn-text">

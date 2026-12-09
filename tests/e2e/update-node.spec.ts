@@ -11,7 +11,7 @@ const preview = (page: Page) => page.frameLocator('iframe[title="Output preview"
 const fixture = (name: string) => readFileSync(join(import.meta.dirname, '..', 'fixtures', name));
 
 /** A page made by hand from a deck, the deck and its edited version, into "Update from new version", then an Output. */
-function project() {
+function project(options: { selector?: boolean } = {}) {
   const pageFile = storeFile('update-page.html', fixture('update-page.html').toString(), 'page-file');
   const original = storeFile('update-original.pptx', new Uint8Array(fixture('update-original.pptx')), 'original-file');
   const updated = storeFile('update-updated.pptx', new Uint8Array(fixture('update-updated.pptx')), 'updated-file');
@@ -30,6 +30,12 @@ function project() {
       { id: 'e4', source: 'update', sourcePort: 'document', target: 'out', targetPort: 'document' },
     ],
   };
+  if (options.selector) {
+    // A Selector picks the goals section of the page; the page itself is not connected to the update.
+    graph.nodes.push({ id: 'goals', type: 'selector', name: 'Goals only', config: { mode: 'css', selector: '#goals' }, position: { x: 170, y: -160 } } as never);
+    graph.edges = graph.edges.filter((e) => e.id !== 'e1');
+    graph.edges.push({ id: 'e5', source: 'page', sourcePort: 'document', target: 'goals', targetPort: 'document' });
+  }
   const file = toProjectFile({ graph, files: { [pageFile.id]: pageFile, [original.id]: original, [updated.id]: updated }, library: seedLibrary() });
   return { name: 'update.node-cms.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(file)) };
 }
@@ -133,4 +139,43 @@ test('"Update a page" in the Simple view: the changes listed, one skipped, then 
   await baseline.click();
   await expect(changes).toContainText('The two versions have the same text.');
   await expect(page.frameLocator('iframe[title^="Page preview"]').locator('h2', { hasText: 'Workshops' })).toHaveCount(1);
+});
+
+/** Drag from an output handle to an input handle. */
+async function connect(page: Page, from: string, fromPort: string, to: string, toPort: string) {
+  const a = await node(page, from).locator(`.react-flow__handle.source[data-handleid="${fromPort}"]`).boundingBox();
+  const b = await node(page, to).locator(`.react-flow__handle.target[data-handleid="${toPort}"]`).boundingBox();
+  if (!a || !b) throw new Error('handle not visible');
+  await page.mouse.move(a.x + a.width / 2, a.y + a.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(b.x + b.width / 2, b.y + b.height / 2, { steps: 12 });
+  await page.mouse.up();
+}
+
+test('Update from new version takes a Selector at Page: only the selected part of the page changes', async ({ page }) => {
+  page.on('pageerror', (err) => {
+    throw err;
+  });
+  await page.goto('/');
+  await page.getByLabel('Project file').setInputFiles(project({ selector: true }));
+  await expect(node(page, 'update')).toContainText('Connect a page and two versions');
+  await page.locator('.react-flow__controls-fitview').click();
+  await page.waitForTimeout(400);
+  // A Selector's selection goes into Page.
+  await connect(page, 'goals', 'selection', 'update', 'page');
+  await expect(node(page, 'update')).toContainText('in 1 selected part');
+  await expect(node(page, 'update')).not.toContainText('problem');
+
+  await node(page, 'out').click();
+  // Inside the goals section: the deck's changes.
+  await expect(preview(page).locator('.goals strong')).toHaveText('60');
+  await expect(preview(page).locator('.goals li', { hasText: 'Start a compost project' })).toHaveCount(1);
+  // Outside it: as it was.
+  await expect(preview(page).locator('.subtitle')).toHaveText('Spring meeting, March 2026');
+  await expect(preview(page).locator('#last-year')).toHaveCount(1);
+  await expect(preview(page).locator('h2', { hasText: 'Workshops' })).toHaveCount(0);
+
+  await node(page, 'update').click();
+  await expect(inspector(page).getByRole('region', { name: 'Changes' })).toContainText('Outside the selected part of the page');
+  await page.screenshot({ path: 'test-results/update-selector-page.png' });
 });

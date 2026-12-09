@@ -315,4 +315,84 @@ describe('Update from new version node', () => {
     expect(second.ran.sort()).toEqual(['out', 'update']);
     expect(second.results.update.problems).toBeUndefined();
   });
+
+  const sel = (id: string, config: unknown): GraphNode => node(id, 'selector', config);
+  const fromSelection = (source: string, target: string, targetPort: string): GraphEdge => ({ id: `${source}>${target}.${targetPort}`, source, sourcePort: 'selection', target, targetPort });
+  const base = () => [
+    node('page', 'documentSource', { fileId: 'page', html: { keepCode: true } }),
+    node('original', 'documentSource', { fileId: 'original' }),
+    node('updated', 'documentSource', { fileId: 'updated' }),
+    node('update', 'update'),
+    node('out', 'output'),
+  ];
+
+  it('takes a Selector at Page: only the selected parts of the page change, the rest is left as it is', async () => {
+    const graph = {
+      nodes: [...base(), sel('part', { mode: 'css', selector: '#goals' })],
+      edges: [
+        edge('page', 'part', 'document'), fromSelection('part', 'update', 'page'),
+        edge('original', 'update', 'original'), edge('updated', 'update', 'updated'), edge('update', 'out', 'document'),
+      ],
+    };
+    const { results: r } = await new GraphEvaluator(nodeRegistry).evaluate(graph, { files });
+    expect(r.update.status).toBe('ok');
+    const html = r.out.outputs.html as string;
+    // Inside the goals section: changed, removed and added.
+    expect(html).toContain('<strong>60</strong> new trees');
+    expect(html).not.toContain('Open the seed library');
+    expect(html).toContain('Start a compost project');
+    // A new slide would go next to the section, outside it: left out.
+    expect(html).not.toContain('Workshops');
+    // Outside it: as it was, and not a problem.
+    expect(html).toContain('Spring meeting, March 2026');
+    expect(html).toContain('€2,400');
+    expect(r.update.problems).toBeUndefined();
+    const report = r.update.outputs.report as { status: string; message: string; new?: string }[];
+    expect(report.find((c) => c.new === 'Spring meeting, April 2026')).toMatchObject({ status: 'not-in-page', message: expect.stringMatching(/^Outside the selected part/) });
+    expect(r.update.info).toMatchObject({ pageParts: 1 });
+    expect((r.update.info as { outside: number }).outside).toBeGreaterThan(3);
+    // The rest of the page, its script included, is still there.
+    expect(html).toContain("document.getElementById('year')");
+  });
+
+  it('takes Selectors at Original and New version: only the selected slides are compared', async () => {
+    const graph = {
+      nodes: [...base(), sel('old', { mode: 'slide', slides: '3' }), sel('new', { mode: 'slide', slides: '3' })],
+      edges: [
+        edge('page', 'update', 'page'),
+        edge('original', 'old', 'document'), fromSelection('old', 'update', 'original'),
+        edge('updated', 'new', 'document'), fromSelection('new', 'update', 'updated'),
+        edge('update', 'out', 'document'),
+      ],
+    };
+    const { results: r } = await new GraphEvaluator(nodeRegistry).evaluate(graph, { files });
+    expect(r.update.status).toBe('ok');
+    const html = r.out.outputs.html as string;
+    // The budget slide's changes only.
+    expect(html).toContain('€3,600');
+    expect(html).toContain('€350');
+    expect(html).toContain('Spring meeting, March 2026');
+    expect(html).toContain('<strong>40</strong> new trees');
+    const report = r.update.outputs.report as { slide?: { number: number } }[];
+    expect(report.length).toBe(2);
+    expect(report.every((c) => c.slide?.number === 3)).toBe(true);
+  });
+});
+
+describe('updating only part of a page (scope)', () => {
+  it('changes text inside the ranges only and reports the rest as outside', () => {
+    const page = parseHtml('<h2>Goals</h2><p>Plant 40 trees</p><h2>Other</h2><p>Plant 40 bulbs</p>');
+    const original = parseHtml('<p>Plant 40 trees</p><p>Plant 40 bulbs</p>');
+    const updated = parseHtml('<p>Plant 60 trees</p><p>Plant 60 bulbs</p>');
+    const full = updateFromVersion(page, original, updated);
+    expect(body(full.document)).toContain('60 bulbs');
+    const r = updateFromVersion(page, original, updated, { scope: [{ start: 0, end: 'Goals\nPlant 40 trees'.length }] });
+    expect(body(r.document)).toContain('Plant 60 trees');
+    expect(body(r.document)).toContain('Plant 40 bulbs');
+    expect(r.problems).toEqual([]);
+    expect(r.changes.map((c) => c.status).sort()).toEqual(['applied', 'not-in-page']);
+    // A part with none of the original's text.
+    const none = updateFromVersion(page, original, updated, { scope: [{ start: 0, end: 5 }] });
+    expect(none.warnings).toContain('None of the original’s text was found in the selected part of the page');
+  });
 });

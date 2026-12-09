@@ -1,7 +1,7 @@
 // The Simple view's part for "Update from new version": the changes made in the page from the new version, what needs
 // the user (skip, apply anyway, pick a place), and "Make this the new baseline" for the next version.
 import { serialize, storeFile, type CmsDocument } from '../../engine';
-import type { ProjectSummary, UpdateSummary } from '../../simple/model';
+import { documentSourceInto, type ProjectSummary, type UpdateSummary } from '../../simple/model';
 import { makeNewBaseline, setUpdateDecision } from '../../simple/edit';
 import { editorStore } from '../../store/editor-store';
 import { UpdateReport } from '../inspector/UpdateEditor';
@@ -35,7 +35,8 @@ export function UpdateChanges({ update, summary }: { update: UpdateSummary; summ
     const s = state();
     const result = s.baseResults[update.nodeId];
     const doc = result?.status === 'ok' ? (result.outputs.document as CmsDocument) : undefined;
-    const pageDoc = summary.documents.find((d) => s.graph.edges.some((e) => e.source === d.nodeId && e.target === update.nodeId && e.targetPort === 'page'));
+    const pageSource = documentSourceInto(s.graph, update.nodeId, 'page');
+    const pageDoc = summary.documents.find((d) => d.nodeId === pageSource?.id);
     if (!doc || !pageDoc) return;
     const file = storeFile(pageDoc.fileName ?? 'page.html', serialize(doc, { fullDocument: true, inlineAssets: true }));
     const graph = makeNewBaseline(s.graph, update.nodeId, file);

@@ -192,7 +192,8 @@ function summarize(node: GraphNode, result: NodeResult | undefined): string {
     case 'update': {
       if (typeof info.changes !== 'number') return 'Connect a page and two versions';
       if (!info.changes) return 'No differences';
-      return `${info.applied} of ${info.changes} change${info.changes === 1 ? '' : 's'} made · ${info.found}/${info.units} recognised`;
+      const part = typeof info.pageParts === 'number' ? ` · in ${info.pageParts} selected part${info.pageParts === 1 ? '' : 's'}` : '';
+      return `${info.applied} of ${info.changes} change${info.changes === 1 ? '' : 's'} made · ${info.found}/${info.units} recognised${part}`;
     }
     case 'output':
       if (info.format === 'json') return `JSON · ${info.changed} field${info.changed === 1 ? '' : 's'} changed`;
