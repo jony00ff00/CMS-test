@@ -173,3 +173,42 @@ test('starting from one document', async ({ page }) => {
   await expect(pagePreview(page).locator('h1')).toHaveText('Notes');
   await page.screenshot({ path: 'test-results/simple-view-one-document.png' });
 });
+
+test('a deck’s page preview shows the slide in view and moves to the next slide or a typed number', async ({ page }) => {
+  await page.getByRole('group', { name: 'Editor' }).getByRole('button', { name: 'Simple' }).click();
+  await page.getByLabel('Document', { exact: true }).setInputFiles('tests/fixtures/sample.pptx');
+  await expect(pagePreview(page).locator('section.slide')).toHaveCount(14);
+
+  const nav = page.locator('.page-preview').getByRole('navigation', { name: 'Slides' });
+  const number = nav.getByLabel('Slide number');
+  await expect(number).toHaveValue('1');
+  await expect(nav).toContainText('(1 of 14)');
+  // Over the top right corner of the page preview.
+  const frame = (await page.locator('iframe[title^="Page preview"]').boundingBox())!;
+  const bar = (await nav.boundingBox())!;
+  expect(bar.y - frame.y).toBeLessThan(20);
+  expect(frame.x + frame.width - (bar.x + bar.width)).toBeLessThan(40);
+
+  const topOf = (n: number) => pagePreview(page).locator(`section.slide[data-slide="${n}"]`).evaluate((el) => Math.round(el.getBoundingClientRect().top));
+  await nav.getByRole('button', { name: 'Next slide' }).click();
+  await expect(number).toHaveValue('2');
+  expect(Math.abs(await topOf(2))).toBeLessThan(4);
+  await number.fill('8');
+  await number.press('Enter');
+  await expect(number).toHaveValue('8');
+  expect(Math.abs(await topOf(8))).toBeLessThan(4);
+  await number.fill('6');
+  await number.press('Enter');
+  await expect(nav.getByRole('alert')).toHaveText('No slide 6: 1-5, 7-15');
+  await number.press('Escape');
+  await pagePreview(page).locator('section.slide[data-slide="11"]').evaluate((el) => el.scrollIntoView({ block: 'start' }));
+  await expect(number).toHaveValue('11');
+  await page.screenshot({ path: 'test-results/simple-view-slide-nav.png' });
+
+  // The download is the page without the preview's script.
+  const download = page.waitForEvent('download');
+  await step(page, 'Pages').getByRole('button', { name: 'Download', exact: true }).click();
+  const html = readFileSync(await (await download).path(), 'utf8');
+  expect(html).toContain('data-slide="11"');
+  expect(html).not.toContain('cms-preview');
+});

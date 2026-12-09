@@ -3,11 +3,12 @@ import { createPortal } from 'react-dom';
 import {
   buildInsertion, caretTarget, createAnchor, elementMatch, enclosingBlock, highlightSelection, HIGHLIGHT_CSS, imagesOf, imageWithFrame, indexDocument, INSERT_MARKER_CSS,
   insertionPointAt, markInsertionPoint, rangeOf, serialize, type CmsDocument, type InsertWhere, type Match, type ObjectNodeConfig, type UpdateNodeConfig,
-  type InsertionPoint, type PointValue, type Selection, type SelectorConfig, type SelectorNodeConfig, formatSlideRange, outputVariant, parseHtml, withPlace } from '../../engine';
+  type InsertionPoint, type PointValue, type Selection, type SelectorConfig, type SelectorNodeConfig, outputVariant, parseHtml, withPlace } from '../../engine';
 import { VariantPicker } from '../variants';
 import { editorStore, useEditor, type EditorState } from '../../store/editor-store';
 import { nodeLabel } from '../node-label';
-import { BRIDGE_SOURCE, withBridge, type BridgeCommand, type BridgeMessage } from './bridge';
+import { BRIDGE_SOURCE, withBridge, type BridgeMessage } from './bridge';
+import { SlideNav, useSlides } from './SlideNav';
 import { openPreviewWindow, type PreviewWindow } from './preview-window';
 import { PreviewResizer } from './PreviewResizer';
 import { MinimiseButton, RailButton } from '../panels';
@@ -271,83 +272,6 @@ export interface PreviewProps {
   onMinimisedChange: (minimised: boolean) => void;
 }
 
-interface SlidesInView {
-  numbers: number[];
-  current: number;
-}
-
-/**
- * Over the top right corner of the preview while it shows slides: the slide in view, previous / next, and a box to
- * type a slide number into (Enter goes there, Escape puts back the current one).
- */
-function SlideNav({ slides, onGo }: { slides: SlidesInView; onGo: (n: number) => void }) {
-  const { numbers, current } = slides;
-  const [draft, setDraft] = useState<string>();
-  const [wrong, setWrong] = useState(false);
-  const index = numbers.indexOf(current);
-  // Hidden or left-out slides make gaps in the deck's numbering: then also say which of the shown slides this is.
-  const plain = numbers.every((n, i) => n === i + 1);
-  const go = (n: number) => {
-    setDraft(undefined);
-    setWrong(false);
-    onGo(n);
-  };
-  const submit = () => {
-    if (draft === undefined) return;
-    const n = Number.parseInt(draft, 10);
-    if (numbers.includes(n)) go(n);
-    else setWrong(true);
-  };
-  const range = formatSlideRange(numbers);
-  return (
-    <nav className="slide-nav" aria-label="Slides" data-current={current}>
-      <button type="button" className="ghost" aria-label="Previous slide" disabled={index <= 0} onClick={() => go(numbers[index - 1])}>
-        ‹
-      </button>
-      <label className="slide-nav-number">
-        <span>Slide</span>
-        <input
-          type="text"
-          inputMode="numeric"
-          aria-label="Slide number"
-          aria-invalid={wrong || undefined}
-          title={wrong ? `There is no slide ${draft} here: slides ${range}` : `Type a slide number (${range}) and press Enter`}
-          size={Math.max(2, String(numbers[numbers.length - 1]).length)}
-          value={draft ?? String(current)}
-          onFocus={(e) => e.currentTarget.select()}
-          onChange={(e) => {
-            setDraft(e.target.value.replace(/[^\d]/g, ''));
-            setWrong(false);
-          }}
-          onKeyDown={(e) => {
-            if (e.key === 'Enter') submit();
-            else if (e.key === 'Escape') {
-              setDraft(undefined);
-              setWrong(false);
-            } else if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
-              e.preventDefault();
-              const next = numbers[index + (e.key === 'ArrowDown' ? 1 : -1)];
-              if (next !== undefined) go(next);
-            }
-          }}
-          onBlur={() => {
-            if (!wrong) setDraft(undefined);
-          }}
-        />
-      </label>
-      <span className="slide-nav-count">{plain ? `of ${numbers.length}` : `(${index + 1} of ${numbers.length})`}</span>
-      <button type="button" className="ghost" aria-label="Next slide" disabled={index < 0 || index >= numbers.length - 1} onClick={() => go(numbers[index + 1])}>
-        ›
-      </button>
-      {wrong && (
-        <span className="slide-nav-error" role="alert">
-          No slide {draft}: {range}
-        </span>
-      )}
-    </nav>
-  );
-}
-
 export function Preview({ width, onWidthChange, onDetachedChange, minimised, onMinimisedChange }: PreviewProps) {
   const s = useEditor((state) => state);
   const [view, setView] = useState<string>();
@@ -363,9 +287,8 @@ export function Preview({ width, onWidthChange, onDetachedChange, minimised, onM
   const [picked, setPicked] = useState<TextSelection>();
   const [image, setImage] = useState<{ number: number; alt: string; rect: TextSelection['rect']; framed: boolean }>();
   const [popup, setPopup] = useState<PreviewWindow>();
-  /** The page's slides (PowerPoint, or a slide deck) and the one in view, as the preview reports them. */
-  const [slides, setSlides] = useState<SlidesInView>();
   const host = popup?.win ?? window;
+  const { slides, goToSlide, reset: resetSlides } = useSlides(iframe, host);
 
   const detach = () => {
     const opened = openPreviewWindow();
@@ -405,7 +328,7 @@ export function Preview({ width, onWidthChange, onDetachedChange, minimised, onM
     setPicked(undefined);
     setCaret(undefined);
     setImage(undefined);
-    setSlides(undefined);
+    resetSlides();
     (async () => {
       if (source.html) return withBridge(source.html);
       if (!source.doc) return undefined;
@@ -434,7 +357,6 @@ export function Preview({ width, onWidthChange, onDetachedChange, minimised, onM
         setPicked({ start: msg.start, end: msg.end, text: msg.text, rect: msg.rect });
       }
       if (msg.type === 'selection-cleared') setPicked(undefined);
-      if (msg.type === 'slides') setSlides(msg.numbers.length ? { numbers: msg.numbers, current: msg.current } : undefined);
       if (msg.type === 'image') {
         const current = sourceRef.current;
         // Picking a point (or an Object's views) uses clicks for that; elsewhere a click on an image selects it.
@@ -452,10 +374,6 @@ export function Preview({ width, onWidthChange, onDetachedChange, minimised, onM
     host.addEventListener('message', onMessage);
     return () => host.removeEventListener('message', onMessage);
   }, [host]);
-
-  const goToSlide = (number: number) => {
-    iframe.current?.contentWindow?.postMessage({ source: BRIDGE_SOURCE, type: 'go-to-slide', number } satisfies BridgeCommand, '*');
-  };
 
   const dismiss = () => {
     setPicked(undefined);

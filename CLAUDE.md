@@ -402,9 +402,11 @@ Snippet nodes wrap or add to those parts, and Output previews or exports the res
   `data-slide`, else place) and posts `slides` { numbers, current } (the slide at the top of the view, 48 px line; at the
   end of the page the last; a jump keeps the slide asked for until the page is scrolled on); `go-to-slide` scrolls to
   one, or in a deck (`html.cms-deck`) dispatches `cms-deck-go` (the deck viewer shows it and dispatches `cms-deck-shown`).
-  `SlideNav` in `Preview.tsx` sits over the preview's top right corner (`.preview-frame` wraps the iframe): ‹ / ›, the
-  slide number box (Enter goes, Escape restores, ↑ / ↓ step; a number not in the document: "No slide 6: 1-5, 7-15"),
-  "of N", or "(k of N)" when the numbering has gaps (hidden or left-out slides). e2e in `pptx.spec.ts`.
+  `SlideNav` / `useSlides(iframe, win)` (`src/ui/preview/SlideNav.tsx`) sit over the top right corner of the preview and
+  of the Simple view's `PagePreview` (`.preview-frame` wraps the iframe; the Simple page gets the bridge only in its
+  preview, not in the download): ‹ / ›, the slide number box (Enter goes, Escape restores, ↑ / ↓ step; a number not in
+  the document: "No slide 6: 1-5, 7-15"), "of N", or "(k of N)" when the numbering has gaps (hidden or left-out
+  slides). e2e in `pptx.spec.ts` and `simple-view.spec.ts`.
 - Document Source with a .pptx: a "Slides" fieldset (`SlideOptions` in `SourceEditor.tsx`): notes, include hidden,
   look like slides, "Which slides" text, and a checklist of the deck's slides (from `meta.pptx`) that writes the
   range (all ticked → no range, so new slides come in too; hidden ones are disabled unless included).

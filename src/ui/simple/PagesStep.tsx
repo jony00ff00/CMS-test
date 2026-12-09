@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import type { Element, Root } from 'hast';
 import { caretTarget, insertionPointAt, INSERT_MARKER_CSS, markInsertionPoint, serialize, type CmsDocument, type OutputConfig } from '../../engine';
 import { addPage, removePage, setPageOptions } from '../../simple/edit';
@@ -6,6 +6,7 @@ import { pageContent, resultFor, type PageProblem, type ProjectSummary, type Sim
 import { editorStore, useEditor } from '../../store/editor-store';
 import { download } from '../download';
 import { BRIDGE_SOURCE, withBridge, type BridgeMessage } from '../preview/bridge';
+import { SlideNav, useSlides } from '../preview/SlideNav';
 import { pageDocument, StatusDot, useSimple } from './shared';
 
 export function PagesStep({ summary }: { summary: ProjectSummary }) {
@@ -217,6 +218,7 @@ function PagePreview({ page }: { page: SimplePage }) {
   const [pickPage, setPickPage] = useState<string>();
   const [caret, setCaret] = useState<{ offset: number; x: number; y: number; name: string }>();
   const iframe = useRef<HTMLIFrameElement>(null);
+  const { slides, goToSlide, reset: resetSlides } = useSlides(iframe, win);
 
   useEffect(() => {
     setCaret(undefined);
@@ -260,13 +262,19 @@ function PagePreview({ page }: { page: SimplePage }) {
     if (point) pickingHere.onPick(point);
   };
 
-  const srcDoc = pickingHere ? pickPage : html;
+  // The page as downloaded, plus the bridge (only here, not in the download), so it can say which slide is in view.
+  const shown = useMemo(() => (html === undefined ? undefined : withBridge(html)), [html]);
+  const srcDoc = pickingHere ? pickPage : shown;
+  useEffect(resetSlides, [srcDoc, resetSlides]);
   return (
     <div className={`page-preview${pickingHere ? ' picking' : ''}`}>
       {pickingHere && <p className="pick-banner small">Click in the page where it goes.</p>}
       {srcDoc ? (
         // allow-scripts without allow-same-origin: the page's scripts run, but cannot reach the editor.
-        <iframe ref={iframe} title={`Page preview: ${page.name}`} sandbox="allow-scripts" srcDoc={srcDoc} />
+        <div className="preview-frame">
+          <iframe ref={iframe} title={`Page preview: ${page.name}`} sandbox="allow-scripts" srcDoc={srcDoc} />
+          {slides && <SlideNav slides={slides} onGo={goToSlide} />}
+        </div>
       ) : (
         <div className="preview-empty muted">{page.message ?? 'Nothing to show yet.'}</div>
       )}
