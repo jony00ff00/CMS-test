@@ -35,7 +35,22 @@ export type BridgeMessage =
       alt: string;
       rect: { x: number; y: number; width: number; height: number };
     }
-  | { source: typeof BRIDGE_SOURCE; type: 'text'; text: string };
+  | { source: typeof BRIDGE_SOURCE; type: 'text'; text: string }
+  | {
+      source: typeof BRIDGE_SOURCE;
+      type: 'slides';
+      /** Each slide's number (its `data-slide`, the deck's numbering, else its place), in page order. Empty: no slides. */
+      numbers: number[];
+      /** The slide in view (the one at the top of the view, or the one a slide deck shows). */
+      current: number;
+    };
+
+/** Messages from the editor to the preview page. */
+export type BridgeCommand =
+  | { source: typeof BRIDGE_SOURCE; type: 'get-text' }
+  | { source: typeof BRIDGE_SOURCE; type: 'clear-selection' }
+  /** Show the slide with this number: scroll to it, or (a slide deck Output) let the deck viewer show it. */
+  | { source: typeof BRIDGE_SOURCE; type: 'go-to-slide'; number: number };
 
 /** Runs inside the iframe. Must not use anything from outside its own body. */
 function bridge(blockTags: string[], source: string) {
@@ -145,15 +160,74 @@ function bridge(blockTags: string[], source: string) {
     clearTimeout(timer);
     timer = window.setTimeout(report, 120);
   });
+
+  // Slides (a PowerPoint document, or a slide deck Output): report which one is in view, and go to one on request.
+  const slides = [...document.querySelectorAll('section.slide')].filter((el) => !el.closest('[data-cms-preview]')) as HTMLElement[];
+  const numbers = slides.map((el, i) => {
+    const n = Number.parseInt(el.getAttribute('data-slide') ?? '', 10);
+    return n > 0 ? n : i + 1;
+  });
+  // A slide deck Output's viewer shows one slide at a time (see slide-deck.ts): it says which, and takes requests.
+  const isDeck = () => document.documentElement.classList.contains('cms-deck');
+  let current = -1;
+  const reportSlide = (i: number) => {
+    if (i === current || !slides.length) return;
+    current = i;
+    post({ type: 'slides', numbers, current: numbers[i] });
+  };
+  const slideInView = () => {
+    // The slide at the top of the view (the last one whose top has passed a line just below it, where a jump puts
+    // a slide); at the very end of the page, the last slide.
+    if (scrollY > 0 && innerHeight + scrollY >= document.documentElement.scrollHeight - 2) return slides.length - 1;
+    const line = Math.min(48, innerHeight / 4);
+    let found = 0;
+    slides.forEach((el, i) => {
+      if (el.getBoundingClientRect().top <= line) found = i;
+    });
+    return found;
+  };
+  let scrollFrame = 0;
+  // Where a jump to a slide left the page: the scroll it causes keeps the slide asked for (near the end of the page
+  // it cannot reach the top, and would count as the last one); scrolling on from there counts again.
+  let jumpedTo: number | undefined;
+  addEventListener('scroll', () => {
+    if (isDeck()) return;
+    if (jumpedTo !== undefined && Math.abs(scrollY - jumpedTo) < 2) return;
+    jumpedTo = undefined;
+    cancelAnimationFrame(scrollFrame);
+    scrollFrame = requestAnimationFrame(() => reportSlide(slideInView()));
+  });
+  document.addEventListener('cms-deck-shown', (e) => reportSlide((e as CustomEvent<number>).detail));
+  const goToSlide = (n: number) => {
+    const i = numbers.indexOf(n);
+    if (i < 0) return;
+    if (isDeck()) {
+      document.dispatchEvent(new CustomEvent('cms-deck-go', { detail: i }));
+      return;
+    }
+    slides[i].scrollIntoView({ block: 'start' });
+    jumpedTo = scrollY;
+    cancelAnimationFrame(scrollFrame);
+    // The page may end before this slide can reach the top: then it is still the one asked for.
+    current = -1;
+    reportSlide(i);
+  };
+
   addEventListener('message', (e) => {
     // From the editor: the parent window, or (when the preview is in its own window) that window's opener.
     if ((e.source !== parent && e.source !== parent.opener) || !e.data || e.data.source !== source) return;
     if (e.data.type === 'get-text') post({ type: 'text', text: buildIndex().text });
     if (e.data.type === 'clear-selection') getSelection()?.removeAllRanges();
+    if (e.data.type === 'go-to-slide') goToSlide(Number(e.data.number));
   });
   // Show the first highlighted match or insertion marker, which may be further down the page.
   document.querySelector('[data-cms-match], .cms-insert-marker, .cms-insert-caret')?.scrollIntoView({ block: 'center' });
   post({ type: 'ready' });
+  if (slides.length) {
+    // A deck viewer that ran before this script has already shown its first slide.
+    const shown = isDeck() ? slides.findIndex((el) => el.classList.contains('cms-current')) : slideInView();
+    reportSlide(Math.max(0, shown));
+  } else post({ type: 'slides', numbers: [], current: 0 });
 }
 
 export const BRIDGE_SCRIPT = `(${bridge.toString()})(${JSON.stringify([...BLOCK_TAGS])}, ${JSON.stringify(BRIDGE_SOURCE)});`;

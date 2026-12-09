@@ -176,3 +176,85 @@ test('any document can be a slide deck: a new slide at each heading', async ({ p
   await expect(inspector(page)).toContainText('a new slide starts at each top-level heading');
   await expect(preview(page).locator('section.slide.cms-current h1')).toHaveText('Field Guide to Node Gardens');
 });
+
+test('the preview of a deck shows the slide in view and moves to the next slide or a typed number', async ({ page }) => {
+  await page.getByRole('button', { name: 'HTML example' }).click();
+  await node(page, 'documentSource-1').click();
+  await inspector(page).getByLabel('File').setInputFiles(fixture('sample.pptx'));
+  await expect(preview(page).locator('section.slide')).toHaveCount(14);
+
+  const nav = page.getByRole('region', { name: 'Preview' }).getByRole('navigation', { name: 'Slides' });
+  const number = nav.getByLabel('Slide number');
+  // Slide 6 is hidden, so the deck's numbering has a gap: the bar also says which of the 14 this is.
+  await expect(number).toHaveValue('1');
+  await expect(nav).toContainText('(1 of 14)');
+  await expect(nav.getByRole('button', { name: 'Previous slide' })).toBeDisabled();
+  // In the top right corner of the preview.
+  const frame = (await page.locator('iframe[title="Output preview"]').boundingBox())!;
+  const bar = (await nav.boundingBox())!;
+  expect(bar.y - frame.y).toBeLessThan(20);
+  expect(frame.x + frame.width - (bar.x + bar.width)).toBeLessThan(40);
+
+  const topOf = (n: number) => preview(page).locator(`section.slide[data-slide="${n}"]`).evaluate((el) => Math.round(el.getBoundingClientRect().top));
+  await nav.getByRole('button', { name: 'Next slide' }).click();
+  await expect(number).toHaveValue('2');
+  expect(Math.abs(await topOf(2))).toBeLessThan(4);
+
+  // Type a number: Enter goes there.
+  await number.fill('9');
+  await number.press('Enter');
+  await expect(number).toHaveValue('9');
+  await expect(nav).toContainText('(8 of 14)');
+  expect(Math.abs(await topOf(9))).toBeLessThan(4);
+  // Next skips the hidden slide's number.
+  await number.fill('5');
+  await number.press('Enter');
+  await nav.getByRole('button', { name: 'Next slide' }).click();
+  await expect(number).toHaveValue('7');
+
+  // A slide that is not in the document: an error, nothing moves; Escape puts the current number back.
+  await number.fill('6');
+  await number.press('Enter');
+  await expect(nav.getByRole('alert')).toHaveText('No slide 6: 1-5, 7-15');
+  await expect(number).toHaveAttribute('aria-invalid', 'true');
+  await page.screenshot({ path: 'test-results/slide-nav-error.png' });
+  await number.press('Escape');
+  await expect(number).toHaveValue('7');
+  await expect(nav.getByRole('alert')).toHaveCount(0);
+
+  // Near the end the page cannot bring slide 14 to the top: it still says 14, not the last slide.
+  await number.fill('14');
+  await number.press('Enter');
+  await expect(number).toHaveValue('14');
+  await page.waitForTimeout(150);
+  await expect(number).toHaveValue('14');
+
+  // Scrolling the preview itself updates the number.
+  await preview(page).locator('section.slide[data-slide="12"]').evaluate((el) => el.scrollIntoView({ block: 'start' }));
+  await expect(number).toHaveValue('12');
+  await page.screenshot({ path: 'test-results/slide-nav.png' });
+
+  // A slide deck Output: the bar drives the deck viewer, which shows one slide at a time.
+  await node(page, 'output-4').click();
+  await inspector(page).getByLabel('Export as').selectOption('slides');
+  const current = preview(page).locator('section.slide.cms-current');
+  await expect(current).toHaveAttribute('data-slide', '1');
+  await expect(number).toHaveValue('1');
+  await nav.getByRole('button', { name: 'Next slide' }).click();
+  await expect(current).toHaveAttribute('data-slide', '2');
+  await expect(number).toHaveValue('2');
+  await number.fill('14');
+  await number.press('Enter');
+  await expect(current).toHaveAttribute('data-slide', '14');
+  // The deck's own keys move it too, and the bar follows.
+  await current.click();
+  await page.keyboard.press('ArrowRight');
+  await expect(current).toHaveAttribute('data-slide', '15');
+  await expect(number).toHaveValue('15');
+  await expect(nav.getByRole('button', { name: 'Next slide' })).toBeDisabled();
+
+  // Not a deck: no bar.
+  await node(page, 'documentSource-1').click();
+  await inspector(page).getByLabel('File').setInputFiles(fixture('sample.html'));
+  await expect(nav).toHaveCount(0);
+});

@@ -398,6 +398,13 @@ Snippet nodes wrap or add to those parts, and Output previews or exports the res
   the preview rendered there with a React portal; still a sandboxed iframe inside). Messages from the
   preview then arrive at that window, so `Preview` listens on the iframe's own window, and the bridge accepts
   messages from `parent.opener` as well as `parent`. Closing or reloading the window brings the preview back.
+- Slides in the preview (a .pptx document, or a slide deck Output): the bridge finds `section.slide`s (number =
+  `data-slide`, else place) and posts `slides` { numbers, current } (the slide at the top of the view, 48 px line; at the
+  end of the page the last; a jump keeps the slide asked for until the page is scrolled on); `go-to-slide` scrolls to
+  one, or in a deck (`html.cms-deck`) dispatches `cms-deck-go` (the deck viewer shows it and dispatches `cms-deck-shown`).
+  `SlideNav` in `Preview.tsx` sits over the preview's top right corner (`.preview-frame` wraps the iframe): ‹ / ›, the
+  slide number box (Enter goes, Escape restores, ↑ / ↓ step; a number not in the document: "No slide 6: 1-5, 7-15"),
+  "of N", or "(k of N)" when the numbering has gaps (hidden or left-out slides). e2e in `pptx.spec.ts`.
 - Document Source with a .pptx: a "Slides" fieldset (`SlideOptions` in `SourceEditor.tsx`): notes, include hidden,
   look like slides, "Which slides" text, and a checklist of the deck's slides (from `meta.pptx`) that writes the
   range (all ticked → no range, so new slides come in too; hidden ones are disabled unless included).
@@ -589,7 +596,7 @@ Word file; the JSON example button was removed), examples rebuilt on Fill templa
 (a hand-made page updated from two versions of its source: units, diff, locate, apply changed / removed, added text and
 slides copied from the page's own elements, pick a place, Changes view, Simple view flow with "new baseline", example;
 Selectors into its inputs), upright layout (palette on top, inspector and preview in a dock at the bottom; phones
-stacked), Fill template slots and content from connected Selectors. Ideas for later: merge node, subgraphs, evaluation in a Web Worker,
+stacked), Fill template slots and content from connected Selectors, slide navigation in the preview. Ideas for later: merge node, subgraphs, evaluation in a Web Worker,
 dark mode, rich-text JSON formats (ProseMirror, Portable Text).
 
 ## Deployment

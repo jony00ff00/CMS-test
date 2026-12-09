@@ -131,7 +131,10 @@ const DECK_JS = `(function (d, w) {
     buttons[0].disabled = current === 0;
     buttons[1].disabled = current === slides.length - 1;
     try { w.history.replaceState(null, '', '#' + (current + 1)); } catch (e) { /* not allowed here (e.g. a sandboxed preview) */ }
+    // For the editor's preview, which shows the slide number and can ask for a slide (cms-deck-go).
+    d.dispatchEvent(new CustomEvent('cms-deck-shown', { detail: current }));
   };
+  d.addEventListener('cms-deck-go', function (e) { show(Number(e.detail)); });
   var notes = function (on) {
     root.classList.toggle('cms-notes', on);
     notesButton.setAttribute('aria-pressed', on ? 'true' : 'false');
