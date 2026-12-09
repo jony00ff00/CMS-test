@@ -7,10 +7,10 @@ import { Inspector } from './inspector/Inspector';
 import { NoticeToast } from './Notice';
 import { useUndoShortcuts } from './canvas/ProjectToolbar';
 import { Preview } from './preview/Preview';
-import { clampWidth, PREVIEW_WIDTH } from './preview/PreviewResizer';
+import { clampHeight, clampWidth, defaultDockHeight, DockResizer, PREVIEW_WIDTH } from './preview/PreviewResizer';
 import { editorStore, useEditor } from '../store/editor-store';
 import { nodeLabel } from './node-label';
-import { PanelRail, useMinimisedPanels } from './panels';
+import { PanelRail, useLayoutMode, useMinimisedPanels } from './panels';
 import { openEditorWindow, type PreviewWindow } from './preview/preview-window';
 // Loaded only when shown, so the node editor starts as fast as before.
 const SimpleView = lazy(() => import('./simple/SimpleView').then((m) => ({ default: m.SimpleView })));
@@ -42,6 +42,33 @@ function usePreviewWidth() {
     return () => removeEventListener('resize', fit);
   }, []);
   return [width, setWidth] as const;
+}
+
+const DOCK_KEY = 'node-cms:dock-height';
+
+/** Upright windows: the height of the dock at the bottom (inspector and preview), remembered like the width. */
+function useDockHeight() {
+  const [height, setHeight] = useState(() => {
+    try {
+      const saved = Number(localStorage.getItem(DOCK_KEY));
+      return clampHeight(saved || defaultDockHeight());
+    } catch {
+      return clampHeight(defaultDockHeight());
+    }
+  });
+  useEffect(() => {
+    try {
+      localStorage.setItem(DOCK_KEY, String(height));
+    } catch {
+      // storage blocked: not remembered
+    }
+  }, [height]);
+  useEffect(() => {
+    const fit = () => setHeight((h) => clampHeight(h));
+    addEventListener('resize', fit);
+    return () => removeEventListener('resize', fit);
+  }, []);
+  return [height, setHeight] as const;
 }
 
 /** The Simple view in its own window (rendered there with a portal), next to the node editor. */
@@ -84,11 +111,37 @@ export function App() {
   const onDetachedChange = useCallback((d: boolean) => setDetached(d), []);
   const [minimised, setMinimised] = useMinimisedPanels();
   const selected = useEditor((s) => s.graph.nodes.find((n) => n.id === s.selectedId));
-  const style = {
-    '--preview-width': minimised.preview ? 'var(--rail-width)' : detached ? '240px' : `${width}px`,
-    '--palette-width': minimised.palette ? 'var(--rail-width)' : '220px',
-    '--inspector-width': minimised.inspector ? 'var(--rail-width)' : '340px',
-  } as CSSProperties;
+  const mode = useLayoutMode();
+  const portrait = mode !== 'wide';
+  const narrow = mode === 'narrow';
+  const [dockHeight, setDockHeight] = useDockHeight();
+  // Keep the preview's width within the window when the layout turns (upright, it shares the dock's width).
+  useEffect(() => setWidth((w) => clampWidth(w)), [portrait, setWidth]);
+  const previewWidth = minimised.preview ? 'var(--rail-width)' : detached ? '240px' : `${width}px`;
+  // Upright, both dock panels minimised: the dock is one low bar with the two strips side by side.
+  const dockClosed = portrait && minimised.inspector && minimised.preview;
+  // Narrow: the inspector above the preview, sharing the dock's height (a minimised one is a low bar).
+  const half = minimised.inspector || minimised.preview ? `${dockHeight}px` : `${Math.round(dockHeight / 2)}px`;
+  const style: CSSProperties = (
+    narrow
+      ? ({
+          '--dock-height': dockClosed ? 'calc(var(--rail-width) * 2)' : `${dockHeight}px`,
+          '--dock-inspector-row': minimised.inspector ? 'var(--rail-width)' : half,
+          '--dock-preview-row': minimised.preview ? 'var(--rail-width)' : half,
+        } as CSSProperties)
+      : portrait
+      ? ({
+          '--dock-height': dockClosed ? 'var(--rail-width)' : `${dockHeight}px`,
+          '--dock-inspector': dockClosed ? 'minmax(0, 1fr)' : minimised.inspector ? 'var(--rail-width)' : 'minmax(0, 1fr)',
+          '--dock-preview': dockClosed || minimised.inspector ? 'minmax(0, 1fr)' : previewWidth,
+        } as CSSProperties)
+      : ({
+          '--preview-width': previewWidth,
+          '--palette-width': minimised.palette ? 'var(--rail-width)' : '220px',
+          '--inspector-width': minimised.inspector ? 'var(--rail-width)' : '340px',
+        } as CSSProperties)
+  );
+  const layout = portrait ? ` portrait${narrow ? ' narrow' : ''}${dockClosed ? ' dock-closed' : ''}${minimised.palette ? ' palette-closed' : ''}` : '';
   if (view === 'simple' && !simpleWindow.popup) {
     return (
       <ReactFlowProvider>
@@ -110,7 +163,7 @@ export function App() {
           </Suspense>,
           simpleWindow.popup.container,
         )}
-      <div className="app" style={style}>
+      <div className={`app${layout}`} style={style}>
         {minimised.palette ? (
           <PanelRail panel="palette" onRestore={() => setMinimised('palette', false)} />
         ) : (
@@ -130,6 +183,7 @@ export function App() {
           minimised={minimised.preview}
           onMinimisedChange={(m) => setMinimised('preview', m)}
         />
+        {portrait && !dockClosed && <DockResizer height={dockHeight} onChange={setDockHeight} />}
         <NoticeToast />
       </div>
     </ReactFlowProvider>

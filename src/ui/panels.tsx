@@ -40,15 +40,50 @@ function Chevron({ dir }: { dir: keyof typeof ARROWS }) {
   );
 }
 
+/**
+ * A window taller than it is wide (a phone, a tablet upright, a rotated screen): the palette goes to the top and the
+ * inspector and preview to a dock at the bottom, side by side.
+ */
+export const PORTRAIT_QUERY = '(max-aspect-ratio: 1/1)';
+/** Upright and narrow too (a phone): the inspector and the preview are stacked in the dock instead. */
+export const NARROW_QUERY = '(max-aspect-ratio: 1/1) and (max-width: 640px)';
+export type LayoutMode = 'wide' | 'portrait' | 'narrow';
+const matches = (q: string) => typeof matchMedia === 'function' && matchMedia(q).matches;
+export const isPortrait = () => matches(PORTRAIT_QUERY);
+export const layoutMode = (): LayoutMode => (matches(NARROW_QUERY) ? 'narrow' : isPortrait() ? 'portrait' : 'wide');
+
+export function useLayoutMode() {
+  const [mode, setMode] = useState(layoutMode);
+  useEffect(() => {
+    if (typeof matchMedia !== 'function') return;
+    const queries = [matchMedia(PORTRAIT_QUERY), matchMedia(NARROW_QUERY)];
+    const update = () => setMode(layoutMode());
+    queries.forEach((q) => q.addEventListener('change', update));
+    update();
+    return () => queries.forEach((q) => q.removeEventListener('change', update));
+  }, []);
+  return mode;
+}
+
+// Side by side: the palette goes left, the inspector and preview right. Upright: the palette goes up, the inspector
+// (left in the dock) left and the preview (right in the dock) right.
 const MINIMISE_DIR = { palette: 'left', inspector: 'right', preview: 'right' } as const;
 const RESTORE_DIR = { palette: 'right', inspector: 'left', preview: 'left' } as const;
+const PORTRAIT_MINIMISE_DIR = { palette: 'up', inspector: 'left', preview: 'right' } as const;
+const PORTRAIT_RESTORE_DIR = { palette: 'down', inspector: 'right', preview: 'left' } as const;
+// Narrow: the inspector above the preview in the dock.
+const NARROW_MINIMISE_DIR = { palette: 'up', inspector: 'up', preview: 'down' } as const;
+const NARROW_RESTORE_DIR = { palette: 'down', inspector: 'down', preview: 'up' } as const;
+const MINIMISE = { wide: MINIMISE_DIR, portrait: PORTRAIT_MINIMISE_DIR, narrow: NARROW_MINIMISE_DIR };
+const RESTORE = { wide: RESTORE_DIR, portrait: PORTRAIT_RESTORE_DIR, narrow: NARROW_RESTORE_DIR };
 
 /** The button in a panel's header that minimises it. */
 export function MinimiseButton({ panel, onClick }: { panel: PanelName; onClick: () => void }) {
+  const mode = useLayoutMode();
   const title = `Minimise the ${PANEL_TITLES[panel].toLowerCase()} panel`;
   return (
     <button type="button" className="ghost panel-toggle" aria-label={title} title={title} onClick={onClick}>
-      <Chevron dir={MINIMISE_DIR[panel]} />
+      <Chevron dir={MINIMISE[mode][panel]} />
     </button>
   );
 }
@@ -64,10 +99,11 @@ export function PanelRail({ panel, onRestore, note }: { panel: Exclude<PanelName
 
 /** The strip's button: an arrow, the panel's name written downwards, and an optional note. */
 export function RailButton({ panel, onRestore, note }: { panel: PanelName; onRestore: () => void; note?: string }) {
+  const mode = useLayoutMode();
   const title = `Show the ${PANEL_TITLES[panel].toLowerCase()} panel`;
   return (
     <button type="button" className="panel-rail-button" aria-label={title} title={title} onClick={onRestore}>
-      <Chevron dir={RESTORE_DIR[panel]} />
+      <Chevron dir={RESTORE[mode][panel]} />
       <span className="panel-rail-label">{PANEL_TITLES[panel]}</span>
       {note && <span className="panel-rail-note">{note}</span>}
     </button>
@@ -76,10 +112,11 @@ export function RailButton({ panel, onRestore, note }: { panel: PanelName; onRes
 
 /** A button that brings a minimised panel back. */
 export function RestoreButton({ panel, onClick }: { panel: PanelName; onClick: () => void }) {
+  const mode = useLayoutMode();
   const title = `Show the ${PANEL_TITLES[panel].toLowerCase()} panel`;
   return (
     <button type="button" className="ghost panel-toggle" aria-label={title} title={title} onClick={onClick}>
-      <Chevron dir={RESTORE_DIR[panel]} />
+      <Chevron dir={RESTORE[mode][panel]} />
     </button>
   );
 }

@@ -100,6 +100,15 @@ input:focus, select:focus, textarea:focus, button:focus-visible { outline: 2px s
 @container (max-width: 1100px) {
   .canvas .react-flow__panel.top.right { top: 46px; }
 }
+/* A very narrow canvas (a phone): the buttons wrap across the top, the project toolbar goes to the bottom right in
+   place of the minimap. */
+@container (max-width: 640px) {
+  .canvas .react-flow__panel.top.left { right: 15px; flex-wrap: wrap; }
+  .canvas .react-flow__panel.top.left button { font-size: 0.8rem; padding: 0.25rem 0.5rem; }
+  .canvas .react-flow__panel.top.right { top: auto; bottom: 0; }
+  .canvas .react-flow__panel.top.right button { font-size: 0.8rem; padding: 0.25rem 0.5rem; }
+  .canvas .react-flow__minimap { display: none; }
+}
 .canvas-toolbar { display: flex; gap: 0.4rem; align-items: center; }
 .running { font-size: 0.8rem; color: var(--muted); }
 .canvas-empty {
@@ -189,6 +198,65 @@ details.advanced[open] { display: grid; gap: 0.5rem; }
 }
 .preview-resizer:hover::after, .preview-resizer:focus-visible::after { background: var(--accent); }
 .preview-resizer:focus-visible { outline: none; background: var(--accent-soft); }
+/* Upright windows (taller than wide): the palette is a strip at the top, the inspector and preview share a dock at the
+   bottom (side by side, the preview keeps its width), and the canvas fills the middle. */
+.app.portrait {
+  grid-template-columns: var(--dock-inspector, minmax(0, 1fr)) var(--dock-preview, 440px);
+  grid-template-rows: auto minmax(0, 1fr) var(--dock-height, 42vh);
+  grid-template-areas: 'palette palette' 'canvas canvas' 'inspector preview';
+  position: relative;
+}
+.app.portrait .palette { border-right: 0; border-bottom: 1px solid var(--border); }
+.app.portrait .palette.panel {
+  display: flex; align-items: flex-start; gap: 0.5rem 1rem; padding: 0.5rem 0.75rem; overflow-x: auto; overflow-y: hidden;
+  max-height: 132px;
+}
+.app.portrait .palette.panel > * { flex: none; margin: 0; }
+.app.portrait .palette .panel-head { flex-direction: column; align-items: flex-start; gap: 0.2rem; }
+.app.portrait .palette .panel-head .panel-toggle { margin-left: 0; }
+.app.portrait .palette.panel > p.muted { display: none; }
+.app.portrait .palette .palette-section { writing-mode: vertical-rl; transform: rotate(180deg); font-size: 0.7rem; align-self: stretch; text-align: center; }
+.app.portrait .palette ul { display: flex; gap: 0.4rem; }
+.app.portrait .palette li { margin: 0; }
+.app.portrait .palette-item { width: 168px; min-height: 100px; align-content: start; }
+.app.portrait .palette-description { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+.app.portrait .palette-groups { min-width: 200px; max-width: 260px; }
+.app.portrait .palette-groups h2 { margin-top: 0; }
+.app.portrait .inspector, .app.portrait .panel-rail.inspector { border-left: 0; border-top: 1px solid var(--border); }
+.app.portrait .preview { overflow: hidden; }
+.app.portrait .preview iframe, .app.portrait .preview-empty { min-height: 0; }
+/* Hidden labels (position: absolute) stay inside the panels that scroll, not past the bottom of the window. */
+.app.portrait :is(.inspector, .palette) { position: relative; }
+.app.portrait .preview { border-top: 1px solid var(--border); }
+/* The minimised palette: a low bar across the top, its name written across. */
+.app.portrait .panel-rail.palette { border-right: 0; border-bottom: 1px solid var(--border); height: var(--rail-width); }
+.app.portrait.palette-closed .panel-rail.palette .panel-rail-button,
+.app.portrait.dock-closed .panel-rail-button { flex-direction: row; justify-content: center; padding: 0 0.75rem; }
+.app.portrait.palette-closed .panel-rail.palette :is(.panel-rail-label, .panel-rail-note),
+.app.portrait.dock-closed :is(.panel-rail.inspector, .preview) :is(.panel-rail-label, .panel-rail-note) { writing-mode: horizontal-tb; }
+/* Narrow upright windows (phones): one column; the inspector above the preview in the dock, every strip a low bar. */
+.app.portrait.narrow {
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: auto minmax(0, 1fr) var(--dock-inspector-row, 21vh) var(--dock-preview-row, 21vh);
+  grid-template-areas: 'palette' 'canvas' 'inspector' 'preview';
+}
+.app.portrait.narrow .palette.panel { max-height: 112px; }
+.app.portrait.narrow .palette-item { width: 140px; min-height: 84px; }
+.app.portrait.narrow .preview-resizer { display: none; }
+.app.portrait.narrow .panel-rail-button { flex-direction: row; justify-content: center; padding: 0 0.75rem; }
+.app.portrait.narrow :is(.panel-rail-label, .panel-rail-note) { writing-mode: horizontal-tb; }
+.app.portrait.narrow .inspector.panel { padding: 0.75rem; }
+.app.portrait.narrow .preview { padding: 0.5rem 0.75rem; }
+/* The bar on the dock's top edge. */
+.dock-resizer {
+  grid-row: 3; grid-column: 1 / -1; align-self: start; height: 10px; margin-top: -5px; cursor: row-resize; z-index: 6; touch-action: none;
+  position: relative;
+}
+.dock-resizer::after {
+  content: ''; position: absolute; left: 50%; top: 3px; width: 48px; height: 4px; margin-left: -24px; border-radius: 2px; background: var(--border);
+}
+.dock-resizer:hover::after, .dock-resizer:focus-visible::after { background: var(--accent); }
+.dock-resizer:focus-visible { outline: none; background: var(--accent-soft); }
 /* The separate preview window */
 body.preview-window { margin: 0; height: 100vh; }
 .preview-window-root { height: 100%; }

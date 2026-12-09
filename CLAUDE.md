@@ -299,6 +299,18 @@ Snippet nodes wrap or add to those parts, and Output previews or exports the res
   `--inspector-width` / `--preview-width`. A minimised preview stays mounted (it may be showing in its own window)
   as a 36 px strip (`RailButton`, noting "in its own window"); while it is in its own window the column is 240 px.
   The canvas is a size container: below 1100 px wide the project toolbar moves under the example buttons (and the Nodes | Simple switch).
+- Upright windows (`PORTRAIT_QUERY` `(max-aspect-ratio: 1/1)`, `useLayoutMode()` in `panels.tsx`: `wide` | `portrait` |
+  `narrow`): `.app.portrait`: the palette is a strip across the top (items in a row, scrolling sideways), the canvas in
+  the middle, and a dock at the bottom with the inspector and preview side by side (the preview keeps its width, max
+  window − 280 px; `--dock-inspector` / `--dock-preview` columns). Its height (`--dock-height`, default 42% of the window,
+  180 px to window − 260) is set by `DockResizer` on its top edge (`PreviewResizer.tsx`: drag, ↑ taller / ↓, Home / End,
+  double click; localStorage `node-cms:dock-height`). Narrow (`NARROW_QUERY`, upright and ≤ 640 px wide, a phone):
+  `.app.portrait.narrow`, one column, the inspector above the preview (half the dock each, 55% default), no preview
+  resizer; the canvas (container ≤ 640 px) wraps its buttons and moves the project toolbar to the bottom right in place
+  of the minimap. Minimised panels there are low bars with their names written across (`palette-closed`,
+  `dock-closed`); the chevrons point the way each panel goes (`MINIMISE` / `RESTORE` per mode). Panels are
+  `position: relative` and the preview iframe `min-height: 0`, so nothing pushes the page past the window. e2e
+  `tests/e2e/portrait.spec.ts` (820 × 1180 and 390 × 844).
 - `src/store/editor-store.ts`: zustand store (`createEditorStore` for tests, `editorStore` / `useEditor` in the
   app). Holds `graph`, `files`, `selectedId`, `results`, `notice`. Changes to the graph or files re-evaluate
   after 150 ms; position-only changes do not. Stale evaluations are dropped. `whenIdle()` for tests.
@@ -566,7 +578,8 @@ problems (expectations), Replace node, Object text and Object without a Point, P
 Word file; the JSON example button was removed), examples rebuilt on Fill template and page variants + Insert items, the scrolly example's static page, the Simple view (documents · additions · pages without nodes, Start from), Update from new version U1–U7
 (a hand-made page updated from two versions of its source: units, diff, locate, apply changed / removed, added text and
 slides copied from the page's own elements, pick a place, Changes view, Simple view flow with "new baseline", example;
-Selectors into its inputs). Ideas for later: merge node, subgraphs, evaluation in a Web Worker,
+Selectors into its inputs), upright layout (palette on top, inspector and preview in a dock at the bottom; phones
+stacked). Ideas for later: merge node, subgraphs, evaluation in a Web Worker,
 dark mode, rich-text JSON formats (ProseMirror, Portable Text).
 
 ## Deployment
