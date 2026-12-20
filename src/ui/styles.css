@@ -337,6 +337,7 @@ body.preview-window { margin: 0; height: 100vh; }
 .file-name-input { display: flex; align-items: center; gap: 0.35rem; }
 .file-name-input input { flex: 1; min-width: 0; }
 .dialog-buttons { justify-content: flex-end; margin-top: 0.4rem; }
+.dialog-buttons .push-left { margin-right: auto; }
 
 /* Snippet library */
 .library { margin-top: 1.25rem; padding-top: 1rem; border-top: 1px solid var(--border); }

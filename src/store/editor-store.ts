@@ -10,7 +10,7 @@ import {
 } from '../engine';
 import { sampleHtml, sampleJson } from '../samples';
 import { seedLibrary } from '../snippets/seed';
-import { parseProject, projectToJson } from './project';
+import { loadLibraryFile, parseProject, projectToJson } from './project';
 import { groupOfNode, groupsOf, nextGroupColor, nextGroupId, nextGroupName, pruneGroups, withoutNodes } from './groups';
 
 export interface Notice {
@@ -182,6 +182,11 @@ export interface EditorState {
   exportProject(): string;
   /** Replace the project with one from a project file. Returns the reason when it cannot be opened. */
   importProject(text: string): string | undefined;
+  /**
+   * Add the snippets of a shared library file (a library, a project file, or snippets) to the library; one undo
+   * step. `from` names where it came from, for the notice. Returns the reason when nothing could be read.
+   */
+  loadSnippets(text: string, from: string): string | undefined;
   undo(): void;
   redo(): void;
 }
@@ -906,6 +911,19 @@ export function createEditorStore(options: EditorOptions = {}) {
         return undefined;
       } catch (err) {
         const message = (err as Error).message;
+        get().notify('error', message);
+        return message;
+      }
+    },
+
+    loadSnippets(text, from) {
+      try {
+        const { library, message, changed } = loadLibraryFile(get().library, text, from);
+        if (changed) set({ library });
+        get().notify('info', message);
+        return undefined;
+      } catch (err) {
+        const message = `Snippets from ${from}: ${(err as Error).message}`;
         get().notify('error', message);
         return message;
       }

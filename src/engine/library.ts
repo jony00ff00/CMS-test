@@ -81,3 +81,60 @@ export function validateSnippet(snippet: Snippet): string[] {
   }
   return errors;
 }
+
+export interface LibraryMerge {
+  library: SnippetLibrary;
+  /** Snippets that were not in the library before. */
+  added: string[];
+  /** Snippets that got newer versions ("id vN"). */
+  updated: string[];
+  /** Versions that were already there, the same. */
+  unchanged: number;
+  /** Versions the library already has with other content: the library's own are kept. */
+  conflicts: string[];
+}
+
+/**
+ * Add the snippets of another library (e.g. a shared kit) to this one. New snippets and newer versions are
+ * added; a version the library already has stays as it is, since saved versions never change.
+ */
+export function mergeLibrary(library: SnippetLibrary, incoming: SnippetLibrary): LibraryMerge {
+  const result: SnippetLibrary = { ...library };
+  const added: string[] = [];
+  const updated: string[] = [];
+  const conflicts: string[] = [];
+  let unchanged = 0;
+  for (const [id, versions] of Object.entries(incoming)) {
+    const own = result[id] ?? [];
+    const next = [...own];
+    const newVersions: number[] = [];
+    for (const v of [...versions].sort((a, b) => a.version - b.version)) {
+      const snippet: Snippet = { ...structuredClone(v), id, kind: 'snippet' };
+      const existing = next.find((s) => s.version === snippet.version);
+      if (!existing) {
+        next.push(snippet);
+        newVersions.push(snippet.version);
+      } else if (sameSnippet(existing, snippet)) unchanged++;
+      else conflicts.push(`${id} v${snippet.version}`);
+    }
+    if (!newVersions.length) continue;
+    next.sort((a, b) => a.version - b.version);
+    result[id] = next;
+    if (own.length) updated.push(...newVersions.map((n) => `${id} v${n}`));
+    else added.push(id);
+  }
+  return { library: result, added, updated, unchanged, conflicts };
+}
+
+function sameSnippet(a: Snippet, b: Snippet): boolean {
+  return JSON.stringify(sorted(a)) === JSON.stringify(sorted(b));
+}
+
+function sorted(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(sorted);
+  if (value && typeof value === 'object') {
+    return Object.fromEntries(Object.keys(value).sort().filter((k) => (value as Record<string, unknown>)[k] !== undefined)
+      .map((k) => [k, sorted((value as Record<string, unknown>)[k])]));
+  }
+  return value;
+}

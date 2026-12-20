@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type ChangeEvent } from 'react';
 import { useStore } from 'zustand';
 import { editorStore, selectedNodeIds, useEditor } from '../../store/editor-store';
+import { LoadSnippetsDialog } from './LoadSnippetsDialog';
 import { SaveDialog } from './SaveDialog';
 
 const isMac = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform);
@@ -13,6 +14,7 @@ export function ProjectToolbar() {
   const savedAt = useEditor((s) => s.savedAt);
   const fileInput = useRef<HTMLInputElement>(null);
   const [saving, setSaving] = useState(false);
+  const [loadingSnippets, setLoadingSnippets] = useState(false);
 
   const open = async (e: ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -52,6 +54,10 @@ export function ProjectToolbar() {
         className="visually-hidden"
         onChange={open}
       />
+      <button type="button" onClick={() => setLoadingSnippets(true)} title="Add snippets from a shared library, such as the storyboard kit">
+        Load snippets…
+      </button>
+      {loadingSnippets && <LoadSnippetsDialog onClose={() => setLoadingSnippets(false)} />}
       </div>
       <SavedLabel at={savedAt} />
     </div>
