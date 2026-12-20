@@ -178,7 +178,8 @@ Snippet nodes wrap or add to those parts, and Output previews or exports the res
   with Move, and the Simple view flow with the new baseline).
 - `library.ts`: `SnippetLibrary` (id → versions, oldest first). `addVersion` numbers versions; saved versions
   never change. `refStatus` (outdated / missing), `carryParams` (keep values that still fit), `validateSnippet`,
-  `snippetIdFor`. The seed snippets (callout, details, highlight, tooltip, code-block) are content, so they live
+  `snippetIdFor`, `mergeLibrary(library, incoming)` (adds new snippets and versions; a version already there stays, a
+  different one is a `conflict`). The seed snippets (callout, details, highlight, tooltip, code-block) are content, so they live
   in `src/snippets/seed.ts`, outside the engine (the code block's JS mentions `document`).
 - `json-export.ts`: `exportJson(doc, { assets })` writes a field-mode JSON document back into its file. A field's
   value is the HTML inside its block plus any wrappers around that block alone (e.g. `<details>`); text fields
@@ -302,6 +303,10 @@ Snippet nodes wrap or add to those parts, and Output previews or exports the res
   that API is missing. Its options live in `save-options.ts` (`savePickerOptions`): file types may only use simple
   extensions (Chromium refuses `.node-cms.json`), so the type is `.json`. e2e stubs `showSaveFilePicker`
   (`save-dialog.spec.ts`) or sets it to undefined; `save-picker.spec.ts` gives the real Chromium the same options.
+- "Load snippets…" (`LoadSnippetsDialog.tsx`): an address (default `KIT_URL`, the storyboard-assist kit; remembered in
+  localStorage `node-cms:snippets-url`) or a file; store `loadSnippets(text, from)` (one undo step) uses
+  `loadLibraryFile` / `readLibraryFile` in `project.ts` (a library, a project file's library, or snippets). e2e
+  `load-snippets.spec.ts` routes the address.
 - Panels can be minimised (`src/ui/panels.tsx`: `useMinimisedPanels`, remembered in localStorage
   `node-cms:minimised-panels`; `MinimiseButton` in each panel's header). Layout: four columns, palette · canvas ·
   inspector · preview (the preview is the rightmost sidebar). A minimised palette or inspector is replaced by a

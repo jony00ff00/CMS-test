@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { importSource, storeFile, type Graph } from '../../src/engine';
 import { createEditorStore, STORAGE_KEY, type ProjectStorage } from '../../src/store/editor-store';
-import { fromBase64, parseProject, projectToJson, toBase64, toProjectFile } from '../../src/store/project';
+import { fromBase64, loadLibraryFile, parseProject, readLibraryFile, projectToJson, toBase64, toProjectFile } from '../../src/store/project';
 import { seedLibrary } from '../../src/snippets/seed';
 
 const docx = readFileSync(join(import.meta.dirname, '..', 'fixtures', 'sample.docx'));
@@ -332,3 +332,43 @@ describe('duplicating nodes', () => {
     expect(store.getState().duplicateNode('nope')).toBeUndefined();
   });
 });
+
+describe('shared snippet libraries', () => {
+  const kit = {
+    'sb-chart': [{ kind: 'snippet', id: 'sb-chart', name: 'Storyboard: chart', version: 1, mode: 'append', template: '<figure class="sb-fig">{{params.claim}}</figure>', params: [{ name: 'claim', type: 'text', label: 'Claim' }], css: '.sb-fig { margin: 1rem 0; }' }],
+    broken: [{ id: 'broken' }],
+  };
+
+  it('reads a library, a project file\'s library, or a list of snippets', () => {
+    const lib = readLibraryFile(JSON.stringify(kit));
+    expect(Object.keys(lib.library)).toEqual(['sb-chart']);
+    expect(lib.warnings).toEqual(['The snippet "broken" could not be read and was left out']);
+    const project = readLibraryFile(projectToJson({ graph: { nodes: [], edges: [] }, files: {}, library: seedLibrary() }));
+    expect(Object.keys(project.library)).toEqual(Object.keys(seedLibrary()));
+    expect(Object.keys(readLibraryFile(JSON.stringify(kit['sb-chart'])).library)).toEqual(['sb-chart']);
+    expect(() => readLibraryFile('nope')).toThrow('not JSON');
+    expect(() => readLibraryFile('{}')).toThrow('There are no snippets');
+  });
+
+  it('adds them to the library in one undo step and says what changed', async () => {
+    const store = createEditorStore({ evaluateDelay: 1, storage: null, undoGrouping: 0 });
+    const before = store.getState().library;
+    expect(store.getState().loadSnippets(JSON.stringify(kit), 'the kit')).toBeUndefined();
+    expect(store.getState().library['sb-chart'][0].css).toContain('.sb-fig');
+    expect(store.getState().notice?.text).toBe('Snippets from the kit: 1 new snippet (Storyboard: chart). The snippet "broken" could not be read and was left out.');
+    expect(Object.keys(store.getState().library)).toEqual([...Object.keys(before), 'sb-chart']);
+
+    store.getState().loadSnippets(JSON.stringify({ 'sb-chart': kit['sb-chart'] }), 'the kit');
+    expect(store.getState().notice?.text).toBe('Snippets from the kit: the library already has all of them.');
+    const changed = { 'sb-chart': [{ ...kit['sb-chart'][0], template: '<div>changed</div>' }, { ...kit['sb-chart'][0], version: 2 }] };
+    expect(loadLibraryFile(store.getState().library, JSON.stringify(changed), 'x').message).toBe(
+      'Snippets from x: 1 new version (sb-chart v2). The library already has sb-chart v1 with other content; its own was kept.',
+    );
+
+    store.getState().undo();
+    expect(store.getState().library).toEqual(before);
+    expect(store.getState().loadSnippets('[]', 'the kit')).toBe('Snippets from the kit: There are no snippets in this file');
+    expect(store.getState().notice?.kind).toBe('error');
+  });
+});
+

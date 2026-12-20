@@ -1,7 +1,7 @@
 // Project files: the graph, its files and the snippet library as one JSON document.
 // Used for autosave (localStorage) and for "Save project file" / "Open project".
 import {
-  edgeError, ENGINE_VERSION, NOTE_COLORS, nodeRegistry, type CanvasNote, type NoteColor, storeFile, type Graph, type NodeGroup, type NodeRegistry, type Snippet, type SnippetLibrary, type StoredFile,
+  edgeError, ENGINE_VERSION, mergeLibrary, NOTE_COLORS, nodeRegistry, type CanvasNote, type NoteColor, storeFile, type Graph, type NodeGroup, type NodeRegistry, type Snippet, type SnippetLibrary, type StoredFile, validateSnippet,
 } from '../engine';
 import { seedLibrary } from '../snippets/seed';
 
@@ -153,6 +153,63 @@ export function parseProject(text: string, registry: NodeRegistry = nodeRegistry
   }
 
   return { project: { graph, files, library }, warnings };
+}
+
+/**
+ * The snippets in a shared library file: a library (snippet id → versions), a project file's library, or one
+ * snippet or a list of snippets. Snippets that cannot be read are left out with a warning.
+ */
+export function readLibraryFile(text: string): { library: SnippetLibrary; warnings: string[] } {
+  let data: unknown;
+  try {
+    data = JSON.parse(text);
+  } catch {
+    throw new Error('This is not a snippet library: it is not JSON');
+  }
+  const p = data as { format?: string; library?: unknown };
+  let raw: unknown = p && typeof p === 'object' && p.format === 'node-cms-project' ? p.library : data;
+  if (isSnippet(raw)) raw = [raw];
+  if (Array.isArray(raw)) {
+    const byId: Record<string, unknown[]> = {};
+    for (const s of raw) (byId[(s as Snippet)?.id ?? ''] ??= []).push(s);
+    raw = byId;
+  }
+  if (!raw || typeof raw !== 'object') throw new Error('This is not a snippet library');
+  const library: SnippetLibrary = {};
+  const warnings: string[] = [];
+  for (const [id, versions] of Object.entries(raw as Record<string, unknown>)) {
+    const valid = (Array.isArray(versions) ? versions : []).filter((v): v is Snippet => isSnippet(v) && v.id === id);
+    const errors = valid.flatMap((v) => validateSnippet(v));
+    if (valid.length && !errors.length) library[id] = valid;
+    else warnings.push(`The snippet "${id || '(no id)'}" could not be read and was left out`);
+  }
+  if (!Object.keys(library).length) throw new Error(warnings.length ? `No snippets could be read. ${warnings.join('. ')}` : 'There are no snippets in this file');
+  return { library, warnings };
+}
+
+/**
+ * Add the snippets of a shared library file to `library` (see `mergeLibrary`). Returns the new library and a
+ * message saying what changed; throws when the file holds no snippets.
+ */
+export function loadLibraryFile(library: SnippetLibrary, text: string, from: string): { library: SnippetLibrary; message: string; changed: boolean } {
+  const read = readLibraryFile(text);
+  const merge = mergeLibrary(library, read.library);
+  const parts: string[] = [];
+  const count = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
+  if (merge.added.length) parts.push(`${count(merge.added.length, 'new snippet', 'new snippets')} (${merge.added.map((id) => latestName(merge.library, id)).join(', ')})`);
+  if (merge.updated.length) parts.push(`${count(merge.updated.length, 'new version', 'new versions')} (${merge.updated.join(', ')})`);
+  const changed = merge.added.length + merge.updated.length > 0;
+  let message = changed ? `Snippets from ${from}: ${parts.join(' and ')}.` : `Snippets from ${from}: the library already has all of them.`;
+  if (merge.conflicts.length) {
+    message += ` The library already has ${merge.conflicts.join(', ')} with other content; its own ${merge.conflicts.length === 1 ? 'was' : 'were'} kept.`;
+  }
+  if (read.warnings.length) message += ` ${read.warnings.join('. ')}.`;
+  return { library: merge.library, message, changed };
+}
+
+function latestName(library: SnippetLibrary, id: string): string {
+  const versions = library[id];
+  return versions[versions.length - 1].name;
 }
 
 function isSnippet(s: unknown): s is Snippet {

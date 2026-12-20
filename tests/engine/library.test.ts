@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-  addVersion, carryParams, findVersion, latestVersion, refStatus, removeSnippet, snippetIdFor, validateSnippet, type Snippet,
+  addVersion, carryParams, findVersion, latestVersion, mergeLibrary, refStatus, removeSnippet, snippetIdFor, validateSnippet, type Snippet,
 } from '../../src/engine';
 import { SEED_SNIPPETS, seedLibrary } from '../../src/snippets/seed';
 
@@ -74,5 +74,32 @@ describe('snippet library', () => {
     expect(SEED_SNIPPETS.map((s) => s.id)).toEqual(['callout', 'details', 'highlight', 'tooltip', 'code-block']);
     for (const s of SEED_SNIPPETS) expect(validateSnippet(s), s.id).toEqual([]);
     expect(Object.keys(seedLibrary())).toHaveLength(5);
+  });
+
+  it('merges a shared library: new snippets and versions come in, saved versions never change', () => {
+    const one = addVersion({}, base);
+    const two = addVersion(one.library, { ...one.snippet, template: '<section>{{content}}</section>' });
+    const other: Snippet = { ...base, id: 'note', name: 'Note', version: 1 };
+    const incoming = {
+      box: [{ ...two.library.box[0] }, { ...two.library.box[1], template: '<aside>{{content}}</aside>' }, { ...two.library.box[1], version: 3, template: '<b>{{content}}</b>' }],
+      note: [other],
+    };
+    const merge = mergeLibrary(one.library, incoming);
+    expect(merge.added).toEqual(['note']);
+    expect(merge.updated).toEqual(['box v2', 'box v3']);
+    expect(merge.unchanged).toBe(1);
+    expect(merge.conflicts).toEqual([]);
+    expect(merge.library.box.map((s) => s.version)).toEqual([1, 2, 3]);
+    expect(one.library.box).toHaveLength(1);
+
+    const again = mergeLibrary(two.library, incoming);
+    expect(again.conflicts).toEqual(['box v2']);
+    expect(findVersion(again.library, 'box', 2)?.template).toBe('<section>{{content}}</section>');
+    expect(again.updated).toEqual(['box v3']);
+
+    const same = mergeLibrary(merge.library, incoming);
+    expect(same.added).toEqual([]);
+    expect(same.updated).toEqual([]);
+    expect(same.library).toEqual(merge.library);
   });
 });
