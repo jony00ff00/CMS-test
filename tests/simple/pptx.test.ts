@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { storeFile, type DocumentSourceConfig } from '../../src/engine';
-import { addDocument, setPageOptions, setPptxMode, startOneDocument } from '../../src/simple/edit';
+import { addDocument, setPageOptions, setPptxLayout, setPptxMode, startOneDocument } from '../../src/simple/edit';
 import { pageContent, pageFileName } from '../../src/simple/model';
 import { createEditorStore } from '../../src/store/editor-store';
 import { fixture } from '../engine/helpers';
@@ -17,6 +17,14 @@ describe('decks in the Simple view', () => {
     // Other slide settings stay.
     const withNotes = { ...graph, nodes: graph.nodes.map((n) => (n.id === nodeId ? { ...n, config: { ...(n.config as object), pptx: { includeNotes: false } } } : n)) };
     expect((setPptxMode(withNotes, nodeId, 'text').nodes.find((n) => n.id === nodeId)!.config as DocumentSourceConfig).pptx).toEqual({ includeNotes: false, content: 'text' });
+  });
+
+  it('shows full slides in reading order or as on the slide', () => {
+    const { graph, nodeId } = addDocument({ nodes: [], edges: [] }, deck());
+    const config = (g: typeof graph) => (g.nodes.find((n) => n.id === nodeId)!.config as DocumentSourceConfig).pptx;
+    const drawn = setPptxLayout(setPptxMode(graph, nodeId, 'slides'), nodeId, 'slide');
+    expect(config(drawn)).toEqual({ layout: 'slide' });
+    expect(config(setPptxLayout(drawn, nodeId, 'flow'))).toBeUndefined();
   });
 
   it('saves a page as the deck with the changes written back', async () => {

@@ -57,7 +57,36 @@ Snippet nodes wrap or add to those parts, and Output previews or exports the res
   `meta.pptx` adds `slideSize`, `mode`, `includeNotes`, `source` { name, hash } and per slide `shapes`
   (`PptxShapeInfo`: key, kind, name, placeholder, x / y / cx / cy in EMU on the slide (group transforms applied), rot)
   and `keys` (every paragraph key brought in). Keys are attributes, so the text index is unchanged; tests compare
-  HTML without them (`bare` in `pptx.test.ts`).
+  HTML without them (`bare` in `pptx.test.ts`). Placeholders without a position of their own take their layout's
+  (else master's) in `meta.pptx` and the layout view (reading order still uses the raw position).
+- The deck's look (L3–L5, engine 0.15.0): `PptxOptions.layout` "flow" (default, reading order) | "slide" (as on the
+  slide), `deckStyles` (flow: the deck's fonts, colours and alignment only), `fitText` (default true). `pptx-xml.ts`
+  (shared XML helpers, `Box`, `boxOf`, `groupPlace`, `PICTURE_TYPES`), `pptx-look.ts` (theme (`readTheme`), colour map
+  and overrides, colours with lumMod / lumOff / tint / shade / sat / alpha (`colorIn`, `cssColor`), fills (solid,
+  gradient, picture, pattern as its colour, group) and lines, `<p:style>` refs, the text style chain (`readLevels`,
+  `readPara`, `readRun`, `mergePara`: presentation defaults or the master's title / body style → master placeholder →
+  layout placeholder → the shape's list styles → paragraph → run), text box settings (`readBody`), `CssSheet` (one class
+  per distinct declarations, `<prefix>-<letter><n>`; prefix `p` + 6 characters of the deck's hash), `Units` (EMU / pt →
+  `cqw`: the slide is a size container, so the CSS scales with no script), `fontStack` (Carlito / Caladea for Calibri /
+  Cambria), `runCss` / `paraCss`), `pptx-geometry.ts` (preset shapes as SVG paths, `customPath` for custGeom, `cssShape`
+  for rect / roundRect / ellipse), `pptx-deck-look.ts` (`DeckLook`: masters, layouts, placeholders by idx / type,
+  `css()`; `SlideLook` per slide: `sectionClasses` (`pptx-slide`, deck font class, background on `::before` from
+  slide → layout → master, `bgRef` too), `textShape` (box class `pptx-box pptx-text` + position, z-index, rotation,
+  insets, anchor, autofit scale; `styler` for paragraph / run classes), `blockShape` (pictures: crop by `srcRect`,
+  flips, ellipse / rounded frames, outline; tables), `decoration` (shapes without content: empty `div.pptx-deco
+  [aria-hidden]`, their text by CSS `::after`, so not in the text), `decorations` (the master's and layout's own shapes
+  unless `showMasterSp="0"`), `table` (cell fills, else the usual table style's banding), `overflows` (a rough estimate:
+  "Slide 4: the text in “Text 1” may not fit its box"), `FIT_TEXT` (snippet asset `cms-pptx-fit@1`: shrinks a box's
+  `--fit` until its text fits; again on resize, fonts loaded, `cms-deck-shown`)). Fills and outlines are drawn in the
+  box's `::before` (CSS, or an SVG data URI with arrowheads). As on the slide: the section is `position: relative` with
+  an aspect-ratio spacer `::before` (the slide's background), every shape `position: absolute` in `cqw`; notes flow
+  below; a wrapper a snippet put around shapes gets `display: contents`, other added content shows below the slide.
+  Text only gets classes and `<span class>` (runs that differ from their paragraph); a title's box and paragraph classes
+  are on its `<h2>`, other text shapes are wrapped in a `div.pptx-box`, blocks get the classes themselves. The text
+  index, the export (L2) and selectors are the same in both layouts (tested). `serialize(…, { inlineAssets })` also
+  inlines `url("asset:…")` in the document's CSS. The deck viewer sizes each slide by its own `offsetWidth` /
+  `offsetHeight` (`section.slide.pptx-slide.cms-current`). Fixture `look.pptx` (`LOOK_DECK`, `LOGO_PNG`: branded
+  master, shapes, colours, table, long text); tests `tests/engine/pptx-look.test.ts`, e2e in `pptx.spec.ts`.
 - `pptx-export.ts` (L2): `exportPptx(doc, originalBytes)` writes a full-slides document back into its deck (JSZip +
   xmldom, on demand): per slide on the page (`section.slide[data-slide]`), paragraphs by key: changed text / formatting
   → `writeParagraph` (same runs and looks → only the text changes; else new runs cloned from an old run with the same
@@ -446,9 +475,10 @@ Snippet nodes wrap or add to those parts, and Output previews or exports the res
   `node-cms:pptx-mode`; Cancel changes nothing). Store `chooseFile(…, pptx)`, Simple `setPptxMode`. Output inspector:
   "PowerPoint deck (.pptx)" (offered for decks), `PptxSummary`, "Download PowerPoint" (`<name>.edited.pptx`); Simple
   pages from a deck: "Save as" (web page / slide show / .pptx, the last only for full slides); a page is downloadable
-  only once its result holds the chosen format. e2e in `pptx.spec.ts` (`bringIn`).
+  only once its result holds the chosen format. e2e in `pptx.spec.ts` (`bringIn`). Simple card: "Show" (`setPptxLayout`).
 - Document Source with a .pptx: a "Slides" fieldset (`SlideOptions` in `SourceEditor.tsx`): Bring in, Keep slide
-  breaks (text modes), notes, include hidden,
+  breaks (text modes), "Show slides" (`PPTX_LAYOUTS`: In reading order / As on the slide), Keep the deck's fonts and
+  colours (reading order), Shrink text that does not fit its box (as on the slide), notes, include hidden,
   look like slides, "Which slides" text, and a checklist of the deck's slides (from `meta.pptx`) that writes the
   range (all ticked → no range, so new slides come in too; hidden ones are disabled unless included).
 - Selector in point mode selected: the preview shows its input with the marker; a click (the bridge reports `caret`
@@ -639,9 +669,9 @@ Word file; the JSON example button was removed), examples rebuilt on Fill templa
 (a hand-made page updated from two versions of its source: units, diff, locate, apply changed / removed, added text and
 slides copied from the page's own elements, pick a place, Changes view, Simple view flow with "new baseline", example;
 Selectors into its inputs), upright layout (palette on top, inspector and preview in a dock at the bottom; phones
-stacked), Fill template slots and content from connected Selectors, slide navigation in the preview, highlighted nodes, PowerPoint L0–L2 (bring in as full slides / text / text and
-pictures; layout model; .pptx export by writing back into the deck; L3 styles, L4 shapes and backgrounds, L5 layout
-view, L6 new decks from a template, L7 media / charts / SmartArt / merging decks are planned). Ideas for later: merge node, subgraphs, evaluation in a Web Worker,
+stacked), Fill template slots and content from connected Selectors, slide navigation in the preview, highlighted nodes, PowerPoint L0–L5 (bring in as full slides / text / text and
+pictures; layout model; .pptx export by writing back into the deck; deck styles; shapes and backgrounds; slides as on
+the slide; L6 new decks from a template, L7 media / charts / SmartArt / merging decks are planned). Ideas for later: merge node, subgraphs, evaluation in a Web Worker,
 dark mode, rich-text JSON formats (ProseMirror, Portable Text).
 
 ## Deployment

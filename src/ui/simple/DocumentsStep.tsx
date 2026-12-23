@@ -1,6 +1,6 @@
 import { useState } from 'react';
-import { PPTX_CONTENT_MODES, suggestFillRows, type CmsDocument, type DocumentSourceConfig, type PptxContentMode } from '../../engine';
-import { addDocument, removeDocument, replaceDocumentFile, setDocumentOptions, setFillRows, setPptxMode } from '../../simple/edit';
+import { PPTX_CONTENT_MODES, PPTX_LAYOUTS, suggestFillRows, type CmsDocument, type DocumentSourceConfig, type PptxContentMode, type PptxLayout } from '../../engine';
+import { addDocument, removeDocument, replaceDocumentFile, setDocumentOptions, setFillRows, setPptxLayout, setPptxMode } from '../../simple/edit';
 import { pptxSettingsFor } from '../pptx-mode';
 import type { DocKind, ProjectSummary, SimpleDocument } from '../../simple/model';
 import { editorStore, useEditor, type EditorState } from '../../store/editor-store';
@@ -105,6 +105,25 @@ function DocumentCard({ doc }: { doc: SimpleDocument }) {
               ))}
             </select>
           </label>
+          {(doc.config.pptx?.content ?? 'slides') === 'slides' && (
+            <label className="slides-field">
+              Show
+              <select
+                aria-label="Show slides"
+                value={doc.config.pptx?.layout ?? 'flow'}
+                onChange={(e) => {
+                  const state = editorStore.getState();
+                  state.applyGraph(setPptxLayout(state.graph, doc.nodeId, e.target.value as PptxLayout));
+                }}
+              >
+                {PPTX_LAYOUTS.map((m) => (
+                  <option key={m.value} value={m.value}>
+                    {m.label}
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
           <label className="inline-check">
             <input type="checkbox" checked={doc.config.pptx?.includeNotes ?? true} onChange={(e) => options({ pptx: { ...doc.config.pptx, includeNotes: e.target.checked } })} />
             Speaker notes

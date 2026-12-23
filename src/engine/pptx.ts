@@ -8,7 +8,10 @@ import type { Element as HastElement, ElementContent, Root } from 'hast';
 import type JSZipType from 'jszip';
 import { parseHtml } from './document';
 import { hashBytes } from './hash';
-import type { Asset, CmsDocument, PptxContentMode, PptxShapeInfo, PptxSlideInfo } from './types';
+import { DeckLook, FIT_TEXT, flipsOf, SlideLook, type LookMode, type ShapeLook, type Styler } from './pptx-deck-look';
+import type { ParaStyle } from './pptx-look';
+import { attr, boxOf, descendants, escapeHtml, groupPlace, kid, kids, path, PICTURE_TYPES, relId, relsPathOf, resolveTarget, toBase64, type Box, type Rel, type XmlElement } from './pptx-xml';
+import type { Asset, CmsDocument, PptxContentMode, PptxLayout, PptxShapeInfo, PptxSlideInfo } from './types';
 
 export interface PptxOptions {
   fileName?: string;
@@ -28,7 +31,21 @@ export interface PptxOptions {
   content?: PptxContentMode;
   /** Text modes only: each slide's text in a plain `<section class="slide">` with its title as a heading. Default true. */
   slideBreaks?: boolean;
+  /**
+   * Full slides only. "flow" (default): in reading order. "slide": as on the slide, every shape at its place and size
+   * with its fill, outline, fonts and colours, the background and the master's and layout's own shapes (L3–L5).
+   */
+  layout?: PptxLayout;
+  /** Full slides in reading order: keep the deck's fonts, colours and alignment (L3). Default false. */
+  deckStyles?: boolean;
+  /** As on the slide: a small script in the page shrinks text that does not fit its box. Default true. */
+  fitText?: boolean;
 }
+
+export const PPTX_LAYOUTS: { value: PptxLayout; label: string; hint: string }[] = [
+  { value: 'flow', label: 'In reading order', hint: 'Headings, lists and pictures one after another, like a web page.' },
+  { value: 'slide', label: 'As on the slide', hint: 'Every shape at its place, with the deck’s fonts, colours, shapes and backgrounds.' },
+];
 
 export const PPTX_CONTENT_MODES: { value: PptxContentMode; label: string; hint: string }[] = [
   { value: 'slides', label: 'Full slides with layout', hint: 'Headings, lists, tables, pictures and charts, slide by slide. Needed to export a changed .pptx.' },
@@ -55,12 +72,6 @@ export const SLIDE_CSS = [
   'section.slide figure{margin:.75rem 0}section.slide img{max-width:100%;height:auto}',
   '.slide-chart figcaption{margin-top:.3rem;font-size:.85em;color:#555}',
 ].join('\n');
-
-const NS = {
-  p: 'http://schemas.openxmlformats.org/presentationml/2006/main',
-  a: 'http://schemas.openxmlformats.org/drawingml/2006/main',
-  r: 'http://schemas.openxmlformats.org/officeDocument/2006/relationships',
-};
 
 /** Placeholder types that are not content (they repeat on every slide). */
 const SKIPPED_PLACEHOLDERS = new Set(['sldNum', 'dt', 'ftr', 'hdr', 'sldImg']);
@@ -105,51 +116,6 @@ export function formatSlideRange(numbers: number[]): string {
 }
 
 // ---------------------------------------------------------------------------------------------
-// Small XML helpers (xmldom elements; localName so prefixes do not matter)
-
-type XmlElement = Element;
-
-const kids = (el: XmlElement | null | undefined, name?: string): XmlElement[] => {
-  const out: XmlElement[] = [];
-  if (!el) return out;
-  for (let n = el.firstChild; n; n = n.nextSibling) {
-    if (n.nodeType === 1 && (!name || (n as XmlElement).localName === name)) out.push(n as XmlElement);
-  }
-  return out;
-};
-const kid = (el: XmlElement | null | undefined, name: string) => kids(el, name)[0];
-/** An attribute's value, or undefined when it is missing (xmldom returns "" for missing attributes). */
-const attr = (el: XmlElement | null | undefined, name: string): string | undefined => (el?.hasAttribute(name) ? el.getAttribute(name)! : undefined);
-/** A relationship id (r:id), whatever prefix the file uses for the relationships namespace. */
-const relId = (el: XmlElement | null | undefined, name = 'id'): string | undefined =>
-  el?.hasAttributeNS(NS.r, name) ? el.getAttributeNS(NS.r, name)! : attr(el, `r:${name}`);
-const path = (el: XmlElement | null | undefined, ...names: string[]) => names.reduce<XmlElement | undefined>((e, n) => kid(e, n), el ?? undefined);
-
-const escapeHtml = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
-
-/** Resolve a relationship target ("../slides/slide1.xml") against the part that refers to it. */
-function resolveTarget(fromPart: string, target: string): string {
-  if (target.startsWith('/')) return target.slice(1);
-  const parts = fromPart.split('/').slice(0, -1);
-  for (const seg of target.split('/')) {
-    if (seg === '..') parts.pop();
-    else if (seg !== '.') parts.push(seg);
-  }
-  return parts.join('/');
-}
-
-const relsPathOf = (part: string) => {
-  const i = part.lastIndexOf('/');
-  return `${part.slice(0, i)}/_rels/${part.slice(i + 1)}.rels`;
-};
-
-interface Rel {
-  type: string;
-  target: string;
-  external: boolean;
-}
-
-// ---------------------------------------------------------------------------------------------
 
 interface Paragraph {
   level: number;
@@ -157,11 +123,13 @@ interface Paragraph {
   html: string;
   /** Where it is in the deck: "<slide>/<shape id>[/<row>,<cell>]/<paragraph>" (see pptx-export.ts). */
   key?: string;
+  /** Its look (styles brought in). */
+  style?: ParaStyle;
 }
 
 interface Shape {
-  /** "block": already rendered (a table, picture, chart, SmartArt). */
-  kind: 'title' | 'subtitle' | 'body' | 'text' | 'block';
+  /** "block": already rendered (a table, picture, chart, SmartArt); "deco": a drawn shape without content. */
+  kind: 'title' | 'subtitle' | 'body' | 'text' | 'block' | 'deco';
   /** For "title": a centred title (title slides). */
   centred?: boolean;
   /** In a placeholder (comes right after the title in reading order). */
@@ -170,8 +138,10 @@ interface Shape {
   x: number;
   paragraphs: Paragraph[];
   html?: string;
-  /** Its place and size on the slide, for the layout model. */
-  info: PptxShapeInfo;
+  /** Its place and size on the slide, for the layout model (not for decorations). */
+  info?: PptxShapeInfo;
+  /** Its classes and text styles, when the deck's look is brought in. */
+  look?: ShapeLook;
 }
 
 /** What reading a slide needs from the package. */
@@ -184,12 +154,9 @@ interface SlideContext {
   partRels: (part: string) => Promise<Map<string, Rel>>;
   bytes: (part: string) => Promise<Uint8Array | undefined>;
   assets: Record<string, Asset>;
+  look: SlideLook;
 }
 
-/** Picture types browsers show, by file extension. */
-const PICTURE_TYPES: Record<string, string> = {
-  png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', bmp: 'image/bmp', webp: 'image/webp', svg: 'image/svg+xml',
-};
 /** 1 px = 9525 EMU (English Metric Units, PowerPoint's unit). */
 const EMU_PER_PX = 9525;
 
@@ -246,6 +213,16 @@ export async function importPptx(data: ArrayBuffer | Uint8Array, options: PptxOp
   const range = parseSlideRange(options.slides, slideParts.length);
   warnings.push(...range.warnings);
   const includeNotes = options.includeNotes ?? true;
+  const layoutMode: PptxLayout = mode === 'slides' && options.layout === 'slide' ? 'slide' : 'flow';
+  const lookMode: LookMode | undefined = mode !== 'slides' ? undefined : layoutMode === 'slide' ? 'slide' : options.deckStyles ? 'colors' : undefined;
+  const fitText = options.fitText ?? true;
+  const hash = hashBytes(bytes);
+  // Fills and backgrounds are read without waiting, so the media files are read first (only when they are used).
+  const media = new Map<string, Uint8Array>();
+  if (lookMode === 'slide') {
+    for (const file of Object.values(zip.files)) if (!file.dir && file.name.startsWith('ppt/media/')) media.set(file.name, await file.async('uint8array'));
+  }
+  const deckLook = new DeckLook(lookMode, `p${hash.replace(/[^a-z0-9]/gi, '').slice(0, 6).toLowerCase()}`, slideSize, presentation, { xml, rels, media, assets, warnings }, fitText);
   const slidesInfo: PptxSlideInfo[] = [];
   const html: string[] = [];
 
@@ -272,6 +249,7 @@ export async function importPptx(data: ArrayBuffer | Uint8Array, options: PptxOp
     const slideRels = await rels(part);
     const layoutPart = [...slideRels.values()].find((r) => r.type === 'slideLayout')?.target;
     const layout = await layoutInfo(layoutPart);
+    const look = new SlideLook(deckLook, slide, slideRels, await deckLook.layout(layoutPart), number);
     const shapes = await readShapes(path(slide, 'cSld', 'spTree'), {
       slide: number,
       layoutTypes: layout.types,
@@ -281,20 +259,22 @@ export async function importPptx(data: ArrayBuffer | Uint8Array, options: PptxOp
       partRels: rels,
       bytes: bytesOf,
       assets,
+      look,
     });
     const title = shapes.find((s) => s.kind === 'title');
     const titleText = title ? plain(title.paragraphs.map((p) => p.html).join(' ')) : '';
     const included = (!hidden || !!options.includeHidden) && (!range.slides || range.slides.has(number));
-    const info: PptxSlideInfo = { number, title: titleText || undefined, hidden, included, layout: layout.name, shapes: shapes.map((s) => s.info) };
+    const info: PptxSlideInfo = { number, title: titleText || undefined, hidden, included, layout: layout.name, shapes: shapes.flatMap((s) => (s.info ? [s.info] : [])) };
     slidesInfo.push(info);
     if (!included) continue;
     const keys: string[] = [];
 
-    const attrs = [`class="slide"`, `data-slide="${number}"`];
+    const attrs = [`class="${['slide', ...look.sectionClasses()].join(' ')}"`, `data-slide="${number}"`];
     if (layout.name) attrs.push(`data-layout="${escapeHtml(layout.name)}"`);
     if (hidden) attrs.push('data-hidden=""');
     const body: string[] = [];
     for (const shape of order(shapes)) body.push(renderShape(shape, keys));
+    body.push(look.decorations());
     if (includeNotes) {
       const notesPart = [...slideRels.values()].find((r) => r.type === 'notesSlide')?.target;
       const notes = notesPart ? await readNotes(await xml(notesPart), await rels(notesPart), number) : [];
@@ -312,7 +292,9 @@ export async function importPptx(data: ArrayBuffer | Uint8Array, options: PptxOp
   doc.meta.warnings.push(...warnings);
   doc.assets = assets;
   if (mode === 'slides') {
-    if (options.slideStyles ?? true) doc.meta.styles.push(SLIDE_CSS);
+    if (layoutMode === 'flow' && (options.slideStyles ?? true)) doc.meta.styles.push(SLIDE_CSS);
+    if (lookMode) doc.meta.styles.push(deckLook.css());
+    if (lookMode === 'slide' && fitText) doc.meta.snippetAssets = [...(doc.meta.snippetAssets ?? []), FIT_TEXT];
   } else {
     // Text modes: the same reading order, without the markup (and without the keys: such a deck is not written back).
     doc.tree = flattenSlides(doc.tree, { images: mode === 'textImages', breaks: options.slideBreaks ?? true });
@@ -323,26 +305,15 @@ export async function importPptx(data: ArrayBuffer | Uint8Array, options: PptxOp
     }
     for (const s of slidesInfo) delete s.keys;
   }
-  doc.meta.pptx = { slideCount: slideParts.length, slides: slidesInfo, slideSize, mode, includeNotes, source: { name: options.fileName ?? 'deck.pptx', hash: hashBytes(bytes) } };
+  doc.meta.pptx = { slideCount: slideParts.length, slides: slidesInfo, slideSize, mode, ...(mode === 'slides' && { layout: layoutMode }), includeNotes, source: { name: options.fileName ?? 'deck.pptx', hash } };
   return doc;
-}
-
-function descendants(el: XmlElement | undefined, name: string): XmlElement[] {
-  if (!el) return [];
-  const out: XmlElement[] = [];
-  const walk = (e: XmlElement) => {
-    for (const c of kids(e)) {
-      if (c.localName === name) out.push(c);
-      walk(c);
-    }
-  };
-  walk(el);
-  return out;
 }
 
 /** The content on a slide (groups read through), with each shape's position for reading order. */
 async function readShapes(tree: XmlElement | undefined, ctx: SlideContext): Promise<Shape[]> {
   const shapes: Shape[] = [];
+  const { look } = ctx;
+  const drawn = look.mode === 'slide';
   // Shapes in groups have the group's own coordinates: `place` maps them to the slide's.
   type Place = (b: Box) => Box;
   const visit = async (container: XmlElement | undefined, place: Place) => {
@@ -350,59 +321,75 @@ async function readShapes(tree: XmlElement | undefined, ctx: SlideContext): Prom
       const props = kid(kids(el).find((k) => k.localName.startsWith('nv')), 'cNvPr');
       const id = attr(props, 'id') ?? '';
       const key = `${ctx.slide}/${id}`;
-      const info = (kind: PptxShapeInfo['kind'], xfrm: XmlElement | undefined, ph?: XmlElement, type?: string): PptxShapeInfo => {
-        const box = place(boxOf(xfrm));
-        const rot = Number(attr(xfrm, 'rot') ?? 0);
-        return {
-          key,
-          kind,
-          ...(attr(props, 'name') && { name: attr(props, 'name') }),
-          ...(ph && { placeholder: { ...(type && { type }), ...(attr(ph, 'idx') && { idx: attr(ph, 'idx') }) } }),
-          ...box,
-          ...(rot && { rot: rot / 60000 }),
-        };
+      const ownXfrm = el.localName === 'graphicFrame' ? kid(el, 'xfrm') : path(el, 'spPr', 'xfrm');
+      const phEl = path(kids(el).find((k) => k.localName.startsWith('nv')), 'nvPr', 'ph');
+      const phType = phEl ? (attr(phEl, 'type') ?? ctx.layoutTypes.get(attr(phEl, 'idx') ?? '') ?? 'body') : undefined;
+      // A placeholder without a position of its own sits where its layout (or master) puts it.
+      const xfrm = ownXfrm ?? (phEl ? look.inheritedXfrm(phEl, phType) : undefined);
+      const box = place(boxOf(xfrm));
+      const turns = flipsOf(xfrm);
+      const info = (kind: PptxShapeInfo['kind'], ph?: XmlElement, type?: string): PptxShapeInfo => ({
+        key,
+        kind,
+        ...(attr(props, 'name') && { name: attr(props, 'name') }),
+        ...(ph && { placeholder: { ...(type && { type }), ...(attr(ph, 'idx') && { idx: attr(ph, 'idx') }) } }),
+        ...box,
+        ...(turns.rot && { rot: turns.rot }),
+      });
+      const deco = (opts: { text?: boolean } = {}) => {
+        if (!drawn) return;
+        const html = look.decoration(el, box, look.nextZ(), ctx.rels, { ...turns, ...opts });
+        if (html) shapes.push({ kind: 'deco', y: Infinity, x: 0, paragraphs: [], html });
       };
       switch (el.localName) {
-        case 'grpSp': {
-          const xfrm = path(el, 'grpSpPr', 'xfrm');
-          const outer = boxOf(xfrm);
-          const chOff = kid(xfrm, 'chOff');
-          const chExt = kid(xfrm, 'chExt');
-          const ch = { x: Number(attr(chOff, 'x') ?? outer.x), y: Number(attr(chOff, 'y') ?? outer.y), cx: Number(attr(chExt, 'cx') ?? outer.cx), cy: Number(attr(chExt, 'cy') ?? outer.cy) };
-          const sx = ch.cx ? outer.cx / ch.cx : 1;
-          const sy = ch.cy ? outer.cy / ch.cy : 1;
-          await visit(el, (b) => place({ x: outer.x + (b.x - ch.x) * sx, y: outer.y + (b.y - ch.y) * sy, cx: b.cx * sx, cy: b.cy * sy }));
+        case 'grpSp':
+          await visit(el, groupPlace(el, place));
           break;
-        }
+        case 'cxnSp':
+          deco();
+          break;
         case 'sp': {
-          const ph = path(el, 'nvSpPr', 'nvPr', 'ph');
-          const type = ph ? (attr(ph, 'type') ?? ctx.layoutTypes.get(attr(ph, 'idx') ?? '') ?? 'body') : undefined;
-          if (type && SKIPPED_PLACEHOLDERS.has(type)) break;
+          const ph = phEl;
+          const type = phType;
+          // Footers, dates and slide numbers are not content: as on the slide, they are drawn (their text by CSS).
+          if (type && SKIPPED_PLACEHOLDERS.has(type)) {
+            deco();
+            break;
+          }
           const txBody = kid(el, 'txBody');
-          if (!txBody) break;
           const kind: Shape['kind'] =
             type === 'title' || type === 'ctrTitle' ? 'title' : type === 'subTitle' ? 'subtitle' : type ? 'body' : 'text';
-          const paragraphs = readParagraphs(txBody, kind === 'body', ctx.rels, key);
+          const hasText = !!txBody && kids(txBody, 'p').some((p) => descendants(p, 't').some((t) => (t.textContent ?? '').trim()));
+          if (!hasText) {
+            deco({ text: false });
+            break;
+          }
+          const shapeLook = look.textShape(el, ph, type, box, turns);
+          const paragraphs = readParagraphs(txBody!, kind === 'body', ctx.rels, key, shapeLook.styler);
           if (!paragraphs.some((p) => plain(p.html).trim())) break;
-          const xfrm = path(el, 'spPr', 'xfrm');
-          shapes.push({ kind, centred: type === 'ctrTitle', ...position(xfrm), paragraphs, info: info(kind, xfrm, ph, type) });
+          if (look.overflows(shapeLook, paragraphs.map((p) => ({ text: plain(p.html), style: p.style })))) {
+            ctx.warnings.push(`Slide ${ctx.slide}: the text in “${attr(props, 'name') ?? 'a text box'}” may not fit its box${look.deck.fit ? ' (the page shrinks it to fit)' : ''}`);
+          }
+          shapes.push({ kind, centred: type === 'ctrTitle', ...position(ownXfrm), paragraphs, info: info(kind, ph, type), look: shapeLook });
           break;
         }
         case 'pic': {
           const html = await readPicture(el, ctx);
-          const ph = path(el, 'nvPicPr', 'nvPr', 'ph');
-          const xfrm = path(el, 'spPr', 'xfrm');
-          if (html) shapes.push({ kind: 'block', placeholder: !!ph, ...position(xfrm), paragraphs: [], html: withShapeKey(html, key), info: info('picture', xfrm, ph, attr(ph, 'type')) });
+          if (html) {
+            const boxClass = look.blockShape(el, 'picture', box, turns);
+            shapes.push({ kind: 'block', placeholder: !!phEl, ...position(ownXfrm), paragraphs: [], html: withClass(withShapeKey(html, key), boxClass), info: info('picture', phEl, attr(phEl, 'type')) });
+          }
           break;
         }
         case 'graphicFrame': {
           const html = await readGraphicFrame(el, ctx, key);
-          const ph = path(el, 'nvGraphicFramePr', 'nvPr', 'ph');
-          const xfrm = kid(el, 'xfrm');
           const data = path(el, 'graphic', 'graphicData');
           const uri = attr(data, 'uri') ?? '';
           const kind: PptxShapeInfo['kind'] = kid(data, 'tbl') ? 'table' : uri.endsWith('/chart') ? 'chart' : uri.endsWith('/diagram') ? 'smartart' : 'other';
-          if (html) shapes.push({ kind: 'block', placeholder: !!ph, ...position(xfrm), paragraphs: [], html: withShapeKey(html, key), info: info(kind, xfrm, ph, attr(ph, 'type')) });
+          if (html) {
+            const boxClass = look.blockShape(el, kind, box, turns);
+            shapes.push({ kind: 'block', placeholder: !!phEl, ...position(ownXfrm), paragraphs: [], html: withClass(withShapeKey(html, key), boxClass), info: info(kind, phEl, attr(phEl, 'type')) });
+          }
           break;
         }
         default:
@@ -414,18 +401,14 @@ async function readShapes(tree: XmlElement | undefined, ctx: SlideContext): Prom
   return shapes;
 }
 
-interface Box {
-  x: number;
-  y: number;
-  cx: number;
-  cy: number;
+/** Add classes to a block's outer element. */
+function withClass(html: string, cls: string | undefined): string {
+  if (!cls) return html;
+  const m = /^<(\w+)([^>]*)>/.exec(html);
+  if (!m) return html;
+  const attrs = /\sclass="([^"]*)"/.test(m[2]) ? m[2].replace(/\sclass="([^"]*)"/, (_, c) => ` class="${c} ${cls}"`) : `${m[2]} class="${cls}"`;
+  return `<${m[1]}${attrs}>${html.slice(m[0].length)}`;
 }
-
-const boxOf = (xfrm: XmlElement | undefined): Box => {
-  const off = kid(xfrm, 'off');
-  const ext = kid(xfrm, 'ext');
-  return { x: Number(attr(off, 'x') ?? 0), y: Number(attr(off, 'y') ?? 0), cx: Number(attr(ext, 'cx') ?? 0), cy: Number(attr(ext, 'cy') ?? 0) };
-};
 
 const position = (xfrm: XmlElement | undefined) => {
   const off = kid(xfrm, 'off');
@@ -474,7 +457,7 @@ async function readPicture(pic: XmlElement, ctx: SlideContext): Promise<string |
 async function readGraphicFrame(frame: XmlElement, ctx: SlideContext, key: string): Promise<string | undefined> {
   const data = path(frame, 'graphic', 'graphicData');
   const uri = attr(data, 'uri') ?? '';
-  if (kid(data, 'tbl')) return renderTable(kid(data, 'tbl')!, ctx.rels, key);
+  if (kid(data, 'tbl')) return renderTable(kid(data, 'tbl')!, ctx.rels, key, ctx.look.table(kid(data, 'tbl')!));
   if (uri.endsWith('/chart')) {
     const part = ctx.rels.get(relId(kid(data, 'chart')) ?? '')?.target;
     const chart = part ? await ctx.xml(part) : undefined;
@@ -493,15 +476,23 @@ async function readGraphicFrame(frame: XmlElement, ctx: SlideContext, key: strin
   return undefined;
 }
 
-function cellContent(tc: XmlElement, rels: Map<string, Rel>, cellKey: string): { attrs: string; html: string } {
-  const paragraphs = readParagraphs(kid(tc, 'txBody') ?? tc, false, rels, cellKey).filter((p) => plain(p.html).trim());
+interface TableLook {
+  styler?: Styler;
+  cell?: (tc: XmlElement, row: number, header: boolean) => string | undefined;
+}
+
+function cellContent(tc: XmlElement, rels: Map<string, Rel>, cellKey: string, look: TableLook, cellClass: string | undefined): { attrs: string; html: string } {
+  const paragraphs = readParagraphs(kid(tc, 'txBody') ?? tc, false, rels, cellKey, look.styler).filter((p) => plain(p.html).trim());
+  const classAttr = (...cls: (string | undefined)[]) => (cls.some(Boolean) ? ` class="${cls.filter(Boolean).join(' ')}"` : '');
   // One plain paragraph goes straight into the cell (which then holds its key); more keep their paragraphs and lists.
-  if (paragraphs.length === 1 && paragraphs[0].list === 'none') return { attrs: ` data-pptx="${paragraphs[0].key}"`, html: paragraphs[0].html };
-  return { attrs: '', html: renderParagraphs(paragraphs, 'text') };
+  if (paragraphs.length === 1 && paragraphs[0].list === 'none') {
+    return { attrs: `${classAttr(cellClass, look.styler?.paraClass(paragraphs[0].style, { noMargins: true }))} data-pptx="${paragraphs[0].key}"`, html: paragraphs[0].html };
+  }
+  return { attrs: classAttr(cellClass), html: renderParagraphs(paragraphs, 'text', undefined, look.styler) };
 }
 
 /** A table, with merged cells as colspan / rowspan and the first row as headers when the table says so. */
-function renderTable(tbl: XmlElement, rels: Map<string, Rel>, key: string): string {
+function renderTable(tbl: XmlElement, rels: Map<string, Rel>, key: string, look: TableLook = {}): string {
   const header = attr(kid(tbl, 'tblPr'), 'firstRow') === '1';
   const rows = kids(tbl, 'tr').map((tr, r) => {
     const th = header && r === 0;
@@ -515,7 +506,7 @@ function renderTable(tbl: XmlElement, rels: Map<string, Rel>, key: string): stri
           Number(attr(tc, 'rowSpan') ?? 1) > 1 ? ` rowspan="${attr(tc, 'rowSpan')}"` : '',
         ].join('');
         const tag = th ? 'th' : 'td';
-        const cell = cellContent(tc, rels, `${key}/${r},${c}`);
+        const cell = cellContent(tc, rels, `${key}/${r},${c}`, look, look.cell?.(tc, r, th));
         return `<${tag}${span}${cell.attrs}>${cell.html}</${tag}>`;
       });
     return `<tr>${cells.join('')}</tr>`;
@@ -593,22 +584,17 @@ function renderSmartArt(model: XmlElement, rels: Map<string, Rel>): string | und
   return flat.length ? `<div class="slide-smartart"><ul>${flat.map((h) => `<li>${h}</li>`).join('')}</ul></div>` : undefined;
 }
 
-function toBase64(bytes: Uint8Array): string {
-  const parts: string[] = [];
-  for (let i = 0; i < bytes.length; i += 8192) parts.push(String.fromCharCode(...bytes.subarray(i, i + 8192)));
-  return btoa(parts.join(''));
-}
-
 /** Title first, then the other placeholders, then other shapes; each group top to bottom, left to right. */
 function order(shapes: Shape[]): Shape[] {
-  const rank = (s: Shape) => (s.kind === 'title' ? 0 : s.kind === 'subtitle' || s.kind === 'body' || s.placeholder ? 1 : 2);
+  const rank = (s: Shape) => (s.kind === 'deco' ? 3 : s.kind === 'title' ? 0 : s.kind === 'subtitle' || s.kind === 'body' || s.placeholder ? 1 : 2);
   return [...shapes].sort((a, b) => rank(a) - rank(b) || a.y - b.y || a.x - b.x);
 }
 
-function readParagraphs(txBody: XmlElement, bulletsByDefault: boolean, slideRels: Map<string, Rel>, keyPrefix?: string): Paragraph[] {
+function readParagraphs(txBody: XmlElement, bulletsByDefault: boolean, slideRels: Map<string, Rel>, keyPrefix?: string, styler?: Styler): Paragraph[] {
   return kids(txBody, 'p').map((p, index) => {
     const pPr = kid(p, 'pPr');
     const level = Math.min(8, Number(attr(pPr, 'lvl') ?? 0));
+    const style = styler?.para(pPr, level);
     const list: Paragraph['list'] = kid(pPr, 'buAutoNum')
       ? 'number'
       : kid(pPr, 'buChar') || kid(pPr, 'buBlip')
@@ -621,13 +607,13 @@ function readParagraphs(txBody: XmlElement, bulletsByDefault: boolean, slideRels
     const parts: string[] = [];
     for (const r of kids(p)) {
       if (r.localName === 'br') parts.push('<br>');
-      else if (r.localName === 'r' || r.localName === 'fld') parts.push(renderRun(r, slideRels));
+      else if (r.localName === 'r' || r.localName === 'fld') parts.push(renderRun(r, slideRels, style && styler?.run(kid(r, 'rPr'), style)));
     }
-    return { level, list, html: parts.join(''), ...(keyPrefix && { key: `${keyPrefix}/${index}` }) };
+    return { level, list, html: parts.join(''), ...(keyPrefix && { key: `${keyPrefix}/${index}` }), ...(style && { style }) };
   });
 }
 
-function renderRun(r: XmlElement, slideRels: Map<string, Rel>): string {
+function renderRun(r: XmlElement, slideRels: Map<string, Rel>, cls?: string): string {
   const text = kids(r, 't').map((t) => t.textContent ?? '').join('');
   if (!text) return '';
   let out = escapeHtml(text);
@@ -643,6 +629,8 @@ function renderRun(r: XmlElement, slideRels: Map<string, Rel>): string {
   if (attr(rPr, 'strike') && attr(rPr, 'strike') !== 'noStrike') out = `<s>${out}</s>`;
   if (on('i')) out = `<em>${out}</em>`;
   if (on('b')) out = `<strong>${out}</strong>`;
+  // The run's own look (font, size, colour) where it differs from its paragraph's.
+  if (cls) out = `<span class="${cls}">${out}</span>`;
   const linkId = relId(kid(rPr, 'hlinkClick'));
   const link = linkId ? slideRels.get(linkId) : undefined;
   // Only links to web pages and e-mail addresses; links to other slides or files are left as text.
@@ -653,6 +641,7 @@ function renderRun(r: XmlElement, slideRels: Map<string, Rel>): string {
 const plain = (html: string) => html.replace(/<[^>]*>/g, '').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&amp;/g, '&');
 
 function renderShape(shape: Shape, keys: string[]): string {
+  if (shape.kind === 'deco') return shape.html ?? '';
   if (shape.kind === 'block') {
     for (const m of (shape.html ?? '').matchAll(/data-pptx="([^"]+)"/g)) keys.push(m[1]);
     return shape.html ?? '';
@@ -663,21 +652,25 @@ function renderShape(shape: Shape, keys: string[]): string {
     const lineKeys = lines.flatMap((p) => (p.key ? [p.key] : []));
     keys.push(...lineKeys);
     // Each line of the title is a paragraph of its own in the deck: their keys in order, one per line.
-    return `<${tag}${lineKeys.length ? ` data-pptx="${lineKeys.join(' ')}"` : ''}>${lines.map((p) => p.html).join('<br>')}</${tag}>`;
+    const cls = [shape.look?.box, shape.look?.styler?.paraClass(lines[0]?.style, { noMargins: true })].filter(Boolean).join(' ');
+    return `<${tag}${cls ? ` class="${cls}"` : ''}${lineKeys.length ? ` data-pptx="${lineKeys.join(' ')}"` : ''}>${lines.map((p) => p.html).join('<br>')}</${tag}>`;
   }
-  return renderParagraphs(shape.paragraphs, shape.kind === 'subtitle' ? 'subtitle' : 'text', keys);
+  const inner = renderParagraphs(shape.paragraphs, shape.kind === 'subtitle' ? 'subtitle' : 'text', keys, shape.look?.styler);
+  // As on the slide: the shape's paragraphs in one box.
+  return shape.look?.box ? `<div class="${shape.look.box}">${inner}</div>` : inner;
 }
 
 /** Paragraphs as <p>, and runs of list paragraphs as nested <ul> / <ol> by level. */
-function renderParagraphs(paragraphs: Paragraph[], kind: 'text' | 'subtitle', keys?: string[]): string {
+function renderParagraphs(paragraphs: Paragraph[], kind: 'text' | 'subtitle', keys?: string[], styler?: Styler): string {
   const out: string[] = [];
   const keyAttr = (p: Paragraph) => {
     if (!p.key) return '';
     keys?.push(p.key);
     return ` data-pptx="${p.key}"`;
   };
-  // Open lists, innermost last: each has its tag and whether its last <li> is still open.
-  const open: { tag: 'ul' | 'ol'; level: number }[] = [];
+  const classAttr = (...cls: (string | undefined)[]) => (cls.some(Boolean) ? ` class="${cls.filter(Boolean).join(' ')}"` : '');
+  // Open lists, innermost last: each has its tag, its level, the indent of the item it is in, and its current item's.
+  const open: { tag: 'ul' | 'ol'; level: number; parentMarL: number; marL: number }[] = [];
   const closeTo = (level: number) => {
     while (open.length && open[open.length - 1].level > level) out.push(`</li></${open.pop()!.tag}>`);
   };
@@ -685,7 +678,8 @@ function renderParagraphs(paragraphs: Paragraph[], kind: 'text' | 'subtitle', ke
     if (!plain(p.html).trim()) continue;
     if (p.list === 'none') {
       closeTo(-1);
-      out.push(kind === 'subtitle' ? `<p class="subtitle"${keyAttr(p)}>${p.html}</p>` : `<p${keyAttr(p)}>${p.html}</p>`);
+      const cls = styler?.paraClass(p.style);
+      out.push(kind === 'subtitle' ? `<p${classAttr('subtitle', cls)}${keyAttr(p)}>${p.html}</p>` : `<p${classAttr(cls)}${keyAttr(p)}>${p.html}</p>`);
       continue;
     }
     const tag = p.list === 'number' ? 'ol' : 'ul';
@@ -695,12 +689,15 @@ function renderParagraphs(paragraphs: Paragraph[], kind: 'text' | 'subtitle', ke
       out.push(`</li></${open.pop()!.tag}>`);
     }
     const current = open[open.length - 1];
+    const marL = p.style?.marL ?? 0;
     if (current && current.level === p.level) {
-      out.push(`</li><li${keyAttr(p)}>${p.html}`);
+      current.marL = marL;
+      out.push(`</li><li${classAttr(styler?.paraClass(p.style, { list: true, parentMarL: current.parentMarL }))}${keyAttr(p)}>${p.html}`);
     } else {
       // A deeper level (or the first item): a new list, inside the open item when there is one.
-      out.push(`<${tag}><li${keyAttr(p)}>${p.html}`);
-      open.push({ tag, level: p.level });
+      const parentMarL = current?.marL ?? 0;
+      out.push(`<${tag}><li${classAttr(styler?.paraClass(p.style, { list: true, parentMarL }))}${keyAttr(p)}>${p.html}`);
+      open.push({ tag, level: p.level, parentMarL, marL });
     }
   }
   closeTo(-1);

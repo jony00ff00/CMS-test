@@ -28,6 +28,8 @@ export interface DocumentMeta {
 }
 
 export type PptxContentMode = 'slides' | 'text' | 'textImages';
+/** Full slides: in reading order, or as on the slide (see `PptxOptions.layout`). */
+export type PptxLayout = 'flow' | 'slide';
 
 export interface PptxMeta {
   slideCount: number;
@@ -36,6 +38,8 @@ export interface PptxMeta {
   slideSize?: { cx: number; cy: number };
   /** What was brought in (see `PptxOptions.content`). Only "slides" can be written back into the deck. */
   mode?: PptxContentMode;
+  /** Full slides: how they are shown. */
+  layout?: PptxLayout;
   /** Whether speaker notes were brought in (so their absence in a page means they were removed). */
   includeNotes?: boolean;
   /** The deck this came from: its name and content hash (the Output finds it among the project's files by hash). */

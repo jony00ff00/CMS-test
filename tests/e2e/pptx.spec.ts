@@ -344,3 +344,59 @@ test('the Simple view asks how to bring in a deck and saves a page as the deck',
   expect(download.suggestedFilename()).toBe('sample.edited.pptx');
   await page.screenshot({ path: 'test-results/pptx-simple-view.png' });
 });
+
+test('slides as on the slide: shapes at their places with the deck’s look, text shrunk to fit', async ({ page }) => {
+  await page.getByRole('button', { name: 'HTML example' }).click();
+  await node(page, 'documentSource-1').click();
+  await inspector(page).getByLabel('File').setInputFiles(fixture('look.pptx'));
+  await bringIn(page);
+  await expect(preview(page).locator('section.slide')).toHaveCount(4);
+  const slides = inspector(page).getByRole('group', { name: 'Slides' });
+  await slides.getByLabel('Show slides').selectOption('slide');
+  const first = preview(page).locator('section.pptx-slide[data-slide="1"]');
+  await expect(first).toBeVisible();
+  // 16:9, and the title sits in the top part of the slide in the deck's green.
+  const box = (await first.boundingBox())!;
+  const title = first.locator('h2');
+  const t = (await title.boundingBox())!;
+  expect(t.y - box.y).toBeLessThan(box.width * 0.15);
+  expect(t.x - box.x).toBeGreaterThan(box.width * 0.04);
+  await expect(title).toHaveCSS('color', 'rgb(46, 107, 63)');
+  await expect(title).toHaveCSS('font-family', /Georgia/);
+  // The master's bar is drawn, its text is not part of the page's text.
+  const bars = await first.locator('.pptx-deco').evaluateAll((els) =>
+    els.filter((el) => getComputedStyle(el, '::before').backgroundColor === 'rgb(46, 107, 63)').map((el) => el.getBoundingClientRect().width / el.parentElement!.getBoundingClientRect().width),
+  );
+  expect(bars).toContain(1);
+  await expect(first).not.toContainText('Garden Club');
+  // The long text on slide 4 is shrunk until it fits its box.
+  const long = preview(page).locator('section[data-slide="4"] .pptx-text').nth(1);
+  await long.scrollIntoViewIfNeeded();
+  await expect.poll(() => long.evaluate((el) => Number(getComputedStyle(el).getPropertyValue('--fit') || 1))).toBeLessThan(1);
+  expect(await long.evaluate((el) => el.scrollHeight <= el.clientHeight + 1)).toBe(true);
+  await expect(slides.getByLabel('Shrink text that does not fit its box')).toBeChecked();
+  await first.scrollIntoViewIfNeeded();
+  await page.screenshot({ path: 'test-results/pptx-as-on-slide.png' });
+
+  // As a slide deck, at the deck's own shape.
+  await node(page, 'output-4').click();
+  await inspector(page).getByLabel('Export as').selectOption('slides');
+  const current = preview(page).locator('section.slide.cms-current');
+  await expect(current).toHaveAttribute('data-slide', '1');
+  // (The example's Callout snippet wraps the title: the wrapper steps aside, the title keeps its place.)
+  const shown = (await current.boundingBox())!;
+  expect(Math.abs(shown.width / shown.height - 16 / 9)).toBeLessThan(0.05);
+  await page.screenshot({ path: 'test-results/pptx-as-on-slide-deck.png' });
+});
+
+test('the Simple view shows a deck as on the slide', async ({ page }) => {
+  await page.getByRole('group', { name: 'Editor' }).getByRole('button', { name: 'Simple' }).click();
+  await page.getByLabel('Document', { exact: true }).setInputFiles(fixture('look.pptx'));
+  await bringIn(page);
+  const card = page.getByRole('listitem', { name: /look\.pptx/ });
+  await card.getByLabel('Show slides').selectOption('slide');
+  const frame = page.frameLocator('.page-preview iframe');
+  await expect(frame.locator('section.pptx-slide')).toHaveCount(4);
+  await expect(frame.locator('section.pptx-slide[data-slide="2"] li span')).toHaveCSS('color', 'rgb(192, 57, 43)');
+  await page.screenshot({ path: 'test-results/pptx-simple-as-on-slide.png' });
+});

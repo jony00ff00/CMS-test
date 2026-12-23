@@ -3,7 +3,7 @@
 import {
   cleanVariantName, downstreamOf, nodeRegistry, outputVariant, variantConfig, variantDifference, withVariantSettings, type DocumentSourceConfig,
   type Graph, type GraphEdge, type GraphNode, type InsertContent, type InsertionPoint, type InsertItem, type InsertPlace, type NodeRegistry,
-  type ObjectNodeConfig, type OutputConfig, type SelectorConfig, type StoredFile, type FillRow, type UpdateDecision, type UpdateNodeConfig, type PptxContentMode,
+  type ObjectNodeConfig, type OutputConfig, type SelectorConfig, type StoredFile, type FillRow, type UpdateDecision, type UpdateNodeConfig, type PptxContentMode, type PptxLayout,
 } from '../engine';
 import { pruneGroups } from '../store/groups';
 import { docKind, documentSourceInto, pagesAfter } from './model';
@@ -71,6 +71,16 @@ export function setPptxMode(graph: Graph, nodeId: string, content: PptxContentMo
     const config = node.config as DocumentSourceConfig;
     const { content: _old, ...rest } = config.pptx ?? {};
     const pptx = content && content !== 'slides' ? { ...rest, content } : rest;
+    return { ...node, config: { ...config, pptx: Object.keys(pptx).length ? pptx : undefined } };
+  });
+}
+
+/** Full slides: in reading order, or as on the slide. */
+export function setPptxLayout(graph: Graph, nodeId: string, layout: PptxLayout): Graph {
+  return withNode(graph, nodeId, (node) => {
+    const config = node.config as DocumentSourceConfig;
+    const { layout: _old, ...rest } = config.pptx ?? {};
+    const pptx = layout === 'slide' ? { ...rest, layout } : rest;
     return { ...node, config: { ...config, pptx: Object.keys(pptx).length ? pptx : undefined } };
   });
 }

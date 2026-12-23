@@ -188,7 +188,7 @@ function normalizeWhitespace(parent: Root | Element, preserve: boolean) {
 export interface SerializeOptions {
   /** Wrap the content in a complete page with <head>, <title>, the document's styles and the snippets' CSS and JS. */
   fullDocument?: boolean;
-  /** Replace `asset:<id>` image sources with data URIs. */
+  /** Replace `asset:<id>` image sources (and pictures in the document's CSS) with data URIs. */
   inlineAssets?: boolean;
 }
 
@@ -214,8 +214,16 @@ export function serialize(doc: CmsDocument, options: SerializeOptions = {}): str
   const assets = doc.meta.snippetAssets ?? [];
   // Snippet CSS is marked with its snippet (like its script), so a snippet's script can find its own styles.
   const safe = (c: string) => c.replace(/<\/style/gi, '<\\/style');
+  // Pictures in CSS (slide backgrounds, a master's logo) are assets too.
+  const withAssets = (c: string) =>
+    options.inlineAssets
+      ? c.replace(/url\((["']?)asset:([\w.-]+)\1\)/g, (m, _q, id) => {
+          const asset = doc.assets[id];
+          return asset ? `url("data:${asset.contentType};base64,${asset.base64}")` : m;
+        })
+      : c;
   const styles = [
-    ...doc.meta.styles.map((c) => `<style>${safe(c)}</style>`),
+    ...doc.meta.styles.map((c) => `<style>${safe(withAssets(c))}</style>`),
     ...assets.flatMap((a) => (a.css ? [`<style data-snippet="${escapeHtml(a.key)}">/* ${a.key} */\n${safe(a.css)}</style>`] : [])),
   ].join('');
   const scripts = assets

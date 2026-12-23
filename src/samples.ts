@@ -124,6 +124,21 @@ export interface UpdateDeckSlide {
 }
 
 /** The original deck: a hand-made page (`updatePageHtml`) was made from it. */
+/** A small valid PNG logo (a green circle with a yellow sun), for the designed deck. */
+export const LOGO_PNG = 'iVBORw0KGgoAAAANSUhEUgAAADAAAAAwCAYAAABXAvmHAAABOklEQVR42u2Zyw3CMAyGG6t3NkEMgMQWTMCNebgxAVtUYgDEJiwAnJCqPmjs/I7dNrk2sb/fj8pNq6os2xXQBrfnw2dqz/PSBFcCYqC1xAQLaKQY8gIvtRs8gKdkgzzCc/yRR3iOX/IKH+s/aMDfj5vRZ/vbC9oTAQn/DxwhZEgEoVLNgZfsZ/UAN/pSGO65IS6ygkeJoJzONezAesBqkbR8UNGX2GtzLisDsxZgPTJIR4xSQkWAlQDpVIm2t+4SQmUhxQ5ZOkecr1ER7I4CtLv29r0fJ3gGiXuNgYpkKvyPt9Z4k2h8E2d9C41BouF7ApC3xpqrzVlGCXcCvJdRl49iNnmFX3YPeMvCGA9JDnmBjyohaxFT/glhxAqe1cS5RcT6E0FpXsFwA0U5nGjaXe+f+hQxc5l6s6wvYWCdqFqer7QAAAAASUVORK5CYII=';
+
+/** A deck with a designed look (PowerPoint L3–L5 tests): a branded master, shapes, colours, a table, a picture. */
+export const LOOK_DECK = {
+  club: 'Garden Club',
+  title: 'Spring planting plan',
+  subtitle: 'What goes in the ground this year',
+  beds: { title: 'Three beds', bullets: ['Tomatoes along the south wall', 'Beans on the trellis', 'Herbs by the kitchen door'], highlight: 'south wall' },
+  callout: 'Water early',
+  arrow: 'Next: compost',
+  table: { title: 'Sowing dates', rows: [['Crop', 'Indoors', 'Outdoors'], ['Tomatoes', 'March', 'May'], ['Beans', 'April', 'May'], ['Basil', 'April', 'June']] },
+  long: { title: 'Notes from the last meeting', text: 'We agreed to share tools, to start a seed swap in February, to keep a list of who waters on which days during the summer holidays, and to ask the council about a second water butt for the far beds. Everyone brings one plant to the spring fair. '.repeat(3).trim() },
+};
+
 export const UPDATE_DECK_ORIGINAL: UpdateDeckSlide[] = [
   { title: 'Garden club plan', subtitle: 'Spring meeting, March 2026' },
   { title: 'This year’s goals', bullets: ['Plant 40 new trees along the river', 'Double the number of volunteers', 'Open the seed library in May'] },

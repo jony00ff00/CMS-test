@@ -1,6 +1,6 @@
 import type { NodeDefinition } from '../graph';
 import { detectFormat, importSource, ACCEPTED_EXTENSIONS } from '../source';
-import type { JsonMapping, PptxContentMode } from '../types';
+import type { JsonMapping, PptxContentMode, PptxLayout } from '../types';
 
 export interface DocumentSourceConfig {
   /** Id of a file in the project's file store. */
@@ -12,7 +12,7 @@ export interface DocumentSourceConfig {
   /** For .html files: keep the page's own scripts and styles where they are (only for code you trust). */
   html?: { keepCode?: boolean };
   /** For .pptx files: notes, hidden slides, which slides. */
-  pptx?: { includeNotes?: boolean; includeHidden?: boolean; slides?: string; slideStyles?: boolean; content?: PptxContentMode; slideBreaks?: boolean };
+  pptx?: { includeNotes?: boolean; includeHidden?: boolean; slides?: string; slideStyles?: boolean; content?: PptxContentMode; slideBreaks?: boolean; layout?: PptxLayout; deckStyles?: boolean; fitText?: boolean };
 }
 
 export const documentSource: NodeDefinition<DocumentSourceConfig> = {

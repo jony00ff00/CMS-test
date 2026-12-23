@@ -4,7 +4,7 @@ import {
   type DocumentSourceConfig, type PptxSlideInfo,
   type GraphNode, type JsonFieldFormat, type JsonFieldMapping, type JsonMapping, type StoredFile,
 } from '../../engine';
-import { PPTX_CONTENT_MODES } from '../../engine';
+import { PPTX_CONTENT_MODES, PPTX_LAYOUTS } from '../../engine';
 import { sampleHtml, sampleJson } from '../../samples';
 import { pptxSettingsFor } from '../pptx-mode';
 import { editorStore, useEditor } from '../../store/editor-store';
@@ -276,6 +276,7 @@ function SlideOptions({ nodeId, options, onChange }: { nodeId: string; options: 
     set({ slides: next.length === available.length ? undefined : formatSlideRange(next.length ? next : [slide.number]) });
   };
   const content = options.content ?? 'slides';
+  const layout = options.layout ?? 'flow';
   return (
     <fieldset className="params slide-options">
       <legend>Slides</legend>
@@ -297,11 +298,36 @@ function SlideOptions({ nodeId, options, onChange }: { nodeId: string; options: 
       <CheckboxField label="Speaker notes" checked={options.includeNotes ?? true} onChange={(includeNotes) => set({ includeNotes })} hint="At the end of each slide, in a notes box." />
       <CheckboxField label="Include hidden slides" checked={includeHidden} onChange={(v) => set({ includeHidden: v })} />
       {content === 'slides' && (
+        <SelectField
+          label="Show slides"
+          value={layout}
+          options={PPTX_LAYOUTS.map((m) => ({ value: m.value, label: m.label }))}
+          hint={PPTX_LAYOUTS.find((m) => m.value === layout)?.hint}
+          onChange={(v) => set({ layout: v === 'flow' ? undefined : v })}
+        />
+      )}
+      {content === 'slides' && layout === 'flow' && (
+        <>
+          <CheckboxField
+            label="Look like slides"
+            checked={options.slideStyles ?? true}
+            onChange={(slideStyles) => set({ slideStyles })}
+            hint="Each slide as a card with its number, in the preview and the exported page. Off: plain sections."
+          />
+          <CheckboxField
+            label="Keep the deck’s fonts and colours"
+            checked={options.deckStyles ?? false}
+            onChange={(deckStyles) => set({ deckStyles: deckStyles || undefined })}
+            hint="Text in the deck’s own fonts, colours and alignment (no sizes or positions)."
+          />
+        </>
+      )}
+      {content === 'slides' && layout === 'slide' && (
         <CheckboxField
-          label="Look like slides"
-          checked={options.slideStyles ?? true}
-          onChange={(slideStyles) => set({ slideStyles })}
-          hint="Each slide as a card with its number, in the preview and the exported page. Off: plain sections."
+          label="Shrink text that does not fit its box"
+          checked={options.fitText ?? true}
+          onChange={(fitText) => set({ fitText: fitText ? undefined : false })}
+          hint="Browsers may not have the deck’s fonts, so text can come out larger than in PowerPoint. A small script in the page makes it fit."
         />
       )}
       <TextField

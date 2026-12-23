@@ -87,6 +87,8 @@ const DECK_CSS = [
   // Every slide is laid out at 960 × 540 and scaled to fit the window (--cms-deck-scale, set by the script),
   // so it looks the same in a small preview and full screen.
   'html.cms-deck section.slide.cms-current{display:block;position:fixed;left:50%;top:calc(50% - 1.4rem);box-sizing:border-box;width:960px;height:540px;max-width:none;margin:0;padding:2.5rem 3rem;overflow:auto;background:#fff;color:#111;border-radius:8px;font-size:20px;transform:translate(-50%,-50%) scale(var(--cms-deck-scale,1))}',
+  // Slides brought in "as on the slide" (PowerPoint L5) draw themselves at their own size and look.
+  'html.cms-deck section.slide.pptx-slide.cms-current{height:auto;padding:0;overflow:visible;border-radius:0;background:none;color:inherit;font-size:var(--pptx-font,20px)}',
   'html.cms-deck .speaker-notes{display:none}',
   'html.cms-deck.cms-notes .speaker-notes{display:block}',
   '.cms-deck-bar{display:none}',
@@ -133,6 +135,7 @@ const DECK_JS = `(function (d, w) {
     try { w.history.replaceState(null, '', '#' + (current + 1)); } catch (e) { /* not allowed here (e.g. a sandboxed preview) */ }
     // For the editor's preview, which shows the slide number and can ask for a slide (cms-deck-go).
     d.dispatchEvent(new CustomEvent('cms-deck-shown', { detail: current }));
+    fit();
   };
   d.addEventListener('cms-deck-go', function (e) { show(Number(e.detail)); });
   var notes = function (on) {
@@ -158,11 +161,13 @@ const DECK_JS = `(function (d, w) {
     e.preventDefault();
   });
   var fit = function () {
-    var scale = Math.min((w.innerWidth - 24) / 960, (w.innerHeight - 64) / 540);
+    // The slide's own size (960 × 540, or the deck's shape for slides brought in as on the slide).
+    var s = slides[current] || slides[0];
+    var width = s.offsetWidth || 960, height = s.offsetHeight || 540;
+    var scale = Math.min((w.innerWidth - 24) / width, (w.innerHeight - 64) / height);
     root.style.setProperty('--cms-deck-scale', String(Math.max(0.1, scale)));
   };
   w.addEventListener('resize', fit);
-  fit();
   var fromHash = parseInt(String(w.location.hash).slice(1), 10);
   show(fromHash > 0 ? fromHash - 1 : 0);
 })(document, window);`;

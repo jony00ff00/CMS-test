@@ -8,7 +8,7 @@ import {
   Document, HeadingLevel, ImageRun, LevelFormat, Packer, Paragraph, Table, TableCell, TableRow, TextRun, WidthType,
 } from 'docx';
 import PptxGenJS from 'pptxgenjs';
-import { PNG_BASE64, SAMPLE_CONTENT as content, SAMPLE_DECK, sampleHtml as html, sampleJson as json, UPDATE_DECK_ORIGINAL, UPDATE_DECK_UPDATED, updatePageHtml } from '../src/samples';
+import { LOGO_PNG, LOOK_DECK, PNG_BASE64, SAMPLE_CONTENT as content, SAMPLE_DECK, sampleHtml as html, sampleJson as json, UPDATE_DECK_ORIGINAL, UPDATE_DECK_UPDATED, updatePageHtml } from '../src/samples';
 import { updateDeck } from './update-deck';
 
 const outDir = join(dirname(fileURLToPath(import.meta.url)), '..', 'tests', 'fixtures');
@@ -113,12 +113,61 @@ async function pptx(): Promise<Buffer> {
   return (await pres.write({ outputType: 'nodebuffer' })) as Buffer;
 }
 
+/** A deck with a look of its own: a branded master (background, bar, logo, footer text), shapes, colours, a table. */
+async function lookDeck(): Promise<Buffer> {
+  const d = LOOK_DECK;
+  const pres = new PptxGenJS();
+  pres.layout = 'LAYOUT_16x9';
+  pres.theme = { headFontFace: 'Georgia', bodyFontFace: 'Arial' };
+  pres.defineSlideMaster({
+    title: 'BRANDED',
+    background: { color: 'F4F1EA' },
+    objects: [
+      { rect: { x: 0, y: 0, w: '100%', h: 0.25, fill: { color: '2E6B3F' } } },
+      { image: { x: 9.1, y: 0.35, w: 0.6, h: 0.6, data: `image/png;base64,${LOGO_PNG}` } },
+      { text: { text: d.club, options: { x: 0.5, y: 5.2, w: 4, h: 0.3, fontSize: 10, color: '6B6B6B' } } },
+      { placeholder: { options: { name: 'title', type: 'title', x: 0.5, y: 0.4, w: 8.4, h: 0.9, fontFace: 'Georgia', fontSize: 32, color: '2E6B3F', bold: true }, text: '' } },
+      { placeholder: { options: { name: 'body', type: 'body', x: 0.5, y: 1.5, w: 5.5, h: 3.5, fontSize: 20, color: '333333' }, text: '' } },
+    ],
+  });
+  const first = pres.addSlide({ masterName: 'BRANDED' });
+  first.addText(d.title, { placeholder: 'title' });
+  first.addText(d.subtitle, { x: 0.5, y: 1.6, w: 6, h: 0.6, fontSize: 22, italic: true, color: 'A0522D' });
+  first.addShape(pres.ShapeType.ellipse, { x: 7, y: 2, w: 2, h: 2, fill: { color: 'F2C14E' }, line: { color: 'A0522D', width: 2 } });
+  first.addShape(pres.ShapeType.line, { x: 0.5, y: 2.4, w: 6, h: 0, line: { color: '2E6B3F', width: 3, endArrowType: 'triangle' } });
+
+  const beds = pres.addSlide({ masterName: 'BRANDED' });
+  beds.addText(d.beds.title, { placeholder: 'title' });
+  beds.addText(
+    d.beds.bullets.map((b, i) => (i === 0
+      ? [{ text: 'Tomatoes along the ', options: { bullet: true } }, { text: d.beds.highlight, options: { color: 'C0392B', bold: true, breakLine: true } }]
+      : [{ text: b, options: { bullet: true, breakLine: true } }])).flat(),
+    { placeholder: 'body' },
+  );
+  beds.addText(d.callout, { shape: pres.ShapeType.roundRect, x: 6.4, y: 1.6, w: 3, h: 1, fill: { color: '2E6B3F' }, color: 'FFFFFF', fontSize: 20, bold: true, align: 'center', valign: 'middle', rectRadius: 0.2 });
+  beds.addText(d.arrow, { shape: pres.ShapeType.rightArrow, x: 6.4, y: 3, w: 3, h: 1, fill: { color: 'F2C14E' }, color: '333333', fontSize: 16, align: 'center', valign: 'middle', rotate: 10 });
+
+  const table = pres.addSlide({ masterName: 'BRANDED' });
+  table.addText(d.table.title, { placeholder: 'title' });
+  table.addTable(
+    d.table.rows.map((r, i) => r.map((text) => ({ text, options: i === 0 ? { bold: true, color: 'FFFFFF', fill: { color: '2E6B3F' } } : { fill: { color: i % 2 ? 'FFFFFF' : 'E8F0E3' } } }))),
+    { x: 0.5, y: 1.5, w: 6, fontSize: 16 },
+  );
+  table.background = { color: 'FFFFFF' };
+
+  const long = pres.addSlide({ masterName: 'BRANDED' });
+  long.addText(d.long.title, { placeholder: 'title' });
+  long.addText(d.long.text, { x: 0.5, y: 1.5, w: 4, h: 1, fontSize: 18 });
+  return (await pres.write({ outputType: 'nodebuffer' })) as Buffer;
+}
+
 async function main() {
   mkdirSync(outDir, { recursive: true });
   const files: Record<string, string | Buffer> = {
     'sample.html': html(),
     'sample.docx': await docx(),
     'sample.pptx': await pptx(),
+    'look.pptx': await lookDeck(),
     'sample.json': json(),
     'update-original.pptx': await updateDeck(UPDATE_DECK_ORIGINAL),
     'update-updated.pptx': await updateDeck(UPDATE_DECK_UPDATED),
