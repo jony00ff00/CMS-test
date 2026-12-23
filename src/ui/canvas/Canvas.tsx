@@ -177,6 +177,12 @@ export function Canvas() {
   );
 
   // The minimap shows each node in its type's colour, and each group in its own (a light frame when expanded).
+  // Highlighted nodes stand out on the minimap too.
+  const highlightedKey = graph.nodes.filter((n) => n.highlighted).map((n) => n.id).join(' ');
+  const minimapClass = useCallback(
+    (n: FlowNode) => (n.type === 'cms' && highlightedKey.split(' ').includes(n.id) ? 'is-highlighted' : ''),
+    [highlightedKey],
+  );
   const nodeColor = useCallback(
     (n: FlowNode) => {
       if (n.type === 'cmsGroup') {
@@ -332,7 +338,7 @@ export function Canvas() {
       >
         <Background gap={20} />
         <Controls />
-        <MiniMap pannable zoomable className="minimap" style={{ width: 160, height: 100 }} nodeColor={nodeColor} nodeStrokeColor={nodeStroke} nodeBorderRadius={3} nodeComponent={MiniMapNode} />
+        <MiniMap pannable zoomable className="minimap" style={{ width: 160, height: 100 }} nodeColor={nodeColor} nodeStrokeColor={nodeStroke} nodeBorderRadius={3} nodeClassName={minimapClass} nodeComponent={MiniMapNode} />
         <Panel position="top-left" className="canvas-toolbar">
           <ViewSwitch />
           <ExampleButtons />

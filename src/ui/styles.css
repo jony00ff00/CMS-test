@@ -654,3 +654,18 @@ body.simple-window { margin: 0; height: 100vh; overflow: auto; }
   position: absolute; top: calc(100% + 4px); right: 0; padding: 0.25rem 0.5rem; border-radius: 6px; white-space: nowrap;
   background: #fef2f2; color: #b91c1c; border: 1px solid #fecaca; font-size: 0.75rem;
 }
+
+/* Highlighted nodes (marked by the user, H): a thicker outline and a soft glow in the node's own colour (--glow). */
+.cms-node.is-highlighted {
+  outline: 3px solid var(--glow, var(--accent)); outline-offset: 0;
+  box-shadow: 0 0 0 6px color-mix(in srgb, var(--glow, var(--accent)) 22%, transparent), 0 0 26px 8px color-mix(in srgb, var(--glow, var(--accent)) 38%, transparent);
+}
+/* Still shows that it is selected, or has problems: a ring just outside the outline. */
+.cms-node.is-highlighted.is-selected {
+  box-shadow: 0 0 0 5px var(--accent), 0 0 26px 8px color-mix(in srgb, var(--glow, var(--accent)) 38%, transparent);
+}
+.cms-node.is-highlighted.has-problems {
+  box-shadow: 0 0 0 5px var(--danger), 0 0 26px 8px color-mix(in srgb, var(--glow, var(--accent)) 38%, transparent);
+}
+.highlight-button.is-on { color: #92400e; background: #fef3c7; border-color: #fcd34d; }
+.react-flow__minimap-node.is-highlighted { stroke: #f59e0b !important; stroke-width: 14px !important; }

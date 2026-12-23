@@ -259,6 +259,8 @@ function upgradeInsertNodes(nodes: any[], edges: any[], warnings: string[]) {
     upgraded++;
   }
   for (const n of nodes) if (n && n.name === undefined) delete n.name;
+  // Only `true` means highlighted; anything else is left out.
+  for (const n of nodes) if (n && n.highlighted !== true) delete n.highlighted;
   if (upgraded) {
     warnings.push(
       `${upgraded} Insert node${upgraded === 1 ? ' is' : 's are'} now ${upgraded === 1 ? 'an Object node' : 'Object nodes'}: where ${upgraded === 1 ? 'it goes' : 'they go'} is set by a new Selector (its Point output)`,

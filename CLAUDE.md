@@ -291,6 +291,12 @@ Snippet nodes wrap or add to those parts, and Output previews or exports the res
   with `nodeLabel(node)` (`src/ui/node-label.ts`): the name, or the id. Rename in the inspector's Name field or by
   double-clicking a node's title on the canvas (`NodeTitle` in `CmsNode.tsx`; the input is `nodrag` and stops key
   events so Backspace does not delete the node).
+- Highlighted nodes: `GraphNode.highlighted` (only `true` is kept; display only: `sameExceptPositions` ignores it, so
+  nothing re-runs). Store `setHighlighted(ids, on)` / `toggleHighlighted(ids)` (all highlighted → off, else on; one undo
+  step). Inspector "Highlight" / "Highlighted" (`HighlightButton`, also in `MultiSelection`), and H outside fields for
+  every selected node (`useUndoShortcuts`). Canvas: `.cms-node.is-highlighted`, a 3 px outline and a soft glow in the
+  node's own colour (`--glow` from `NODE_COLORS`); the minimap box gets an amber stroke. Saved in project files;
+  a copy made by `duplicateNode` starts without it. e2e `tests/e2e/highlight.spec.ts`.
 - Inspector header: Duplicate (`duplicateNode`: settings, name + " copy", incoming connections, placed below,
   one undo step; also Ctrl/Cmd+D outside fields) and Delete (`removeElements`). Connections use the `deletable`
   edge type (`DeletableEdge.tsx`): a delete button at the middle while selected. In e2e, click a connection by
@@ -603,7 +609,7 @@ Word file; the JSON example button was removed), examples rebuilt on Fill templa
 (a hand-made page updated from two versions of its source: units, diff, locate, apply changed / removed, added text and
 slides copied from the page's own elements, pick a place, Changes view, Simple view flow with "new baseline", example;
 Selectors into its inputs), upright layout (palette on top, inspector and preview in a dock at the bottom; phones
-stacked), Fill template slots and content from connected Selectors, slide navigation in the preview. Ideas for later: merge node, subgraphs, evaluation in a Web Worker,
+stacked), Fill template slots and content from connected Selectors, slide navigation in the preview, highlighted nodes. Ideas for later: merge node, subgraphs, evaluation in a Web Worker,
 dark mode, rich-text JSON formats (ProseMirror, Portable Text).
 
 ## Deployment

@@ -81,6 +81,7 @@ export function Inspector({ onMinimise }: { onMinimise: () => void }) {
         <h2>{def?.label ?? node.type}</h2>
         <span className="muted small">{node.id}</span>
         <span className="inspector-head-actions">
+          <HighlightButton ids={[node.id]} />
           <button type="button" className="ghost" title="Copy this node with its settings and inputs (Ctrl+D)" onClick={() => editorStore.getState().duplicateNode(node.id)}>
             Duplicate
           </button>
@@ -120,6 +121,7 @@ function MultiSelection({ ids, minimise }: { ids: string[]; minimise: React.Reac
       <div className="inspector-head">
         <h2>{picked.length} nodes selected</h2>
         <span className="inspector-head-actions">
+          <HighlightButton ids={ids} />
           <button type="button" className="ghost danger" title="Delete these nodes and their connections (Backspace)" onClick={() => store.removeElements(ids, [])}>
             Delete {picked.length} nodes
           </button>
@@ -146,6 +148,23 @@ function MultiSelection({ ids, minimise }: { ids: string[]; minimise: React.Reac
         edit that node alone.
       </p>
     </aside>
+  );
+}
+
+/** Highlight the node(s) on the canvas, or take the highlight off when all of them have it (H). */
+function HighlightButton({ ids }: { ids: string[] }) {
+  const all = useEditor((s) => ids.length > 0 && ids.every((id) => s.graph.nodes.find((n) => n.id === id)?.highlighted));
+  const many = ids.length > 1;
+  return (
+    <button
+      type="button"
+      className={`ghost highlight-button${all ? ' is-on' : ''}`}
+      aria-pressed={all}
+      title={all ? `Take the highlight off ${many ? 'these nodes' : 'this node'} (H)` : `Make ${many ? 'these nodes' : 'this node'} stand out on the canvas (H)`}
+      onClick={() => editorStore.getState().toggleHighlighted(ids)}
+    >
+      {all ? 'Highlighted' : 'Highlight'}
+    </button>
   );
 }
 

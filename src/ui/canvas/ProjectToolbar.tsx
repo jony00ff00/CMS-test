@@ -88,9 +88,17 @@ function SavedLabel({ at }: { at?: Date }) {
 export function useUndoShortcuts() {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (!(e.ctrlKey || e.metaKey) || e.altKey) return;
       const target = e.target as HTMLElement | null;
       if (target?.closest('input, textarea, select, [contenteditable="true"], .cm-editor')) return;
+      // H (no modifiers): highlight the selected nodes, or take the highlight off.
+      if (!e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'h' && !e.repeat) {
+        const ids = selectedNodeIds(editorStore.getState());
+        if (!ids.length) return;
+        editorStore.getState().toggleHighlighted(ids);
+        e.preventDefault();
+        return;
+      }
+      if (!(e.ctrlKey || e.metaKey) || e.altKey) return;
       const key = e.key.toLowerCase();
       const state = editorStore.getState();
       if (key === 'g') {

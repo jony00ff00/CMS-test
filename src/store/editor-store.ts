@@ -106,6 +106,10 @@ export interface EditorState {
   resetVariantSettings(id: string, variant: string): void;
   /** Give a node a name (empty: back to its id). */
   renameNode(id: string, name: string): void;
+  /** Highlight these nodes on the canvas, or take the highlight off (one undo step; never re-evaluates). */
+  setHighlighted(ids: string[], on: boolean): void;
+  /** Highlight these nodes, or, when all of them already are, take it off. */
+  toggleHighlighted(ids: string[]): void;
   /** Add a connection. Returns the reason when it is not allowed (and shows it). */
   connect(edge: EdgeCandidate): string | undefined;
   /** Select only this node (or nothing). */
@@ -434,6 +438,29 @@ export function createEditorStore(options: EditorOptions = {}) {
       if (!node || node.name === next) return;
       groupKey = `name:${id}`; // typing a name is one undo step
       set({ graph: { ...graph, nodes: graph.nodes.map((n) => (n.id === id ? { ...n, name: next } : n)) } });
+    },
+
+    setHighlighted(ids, on) {
+      const { graph } = get();
+      const set_ = new Set(ids);
+      if (!graph.nodes.some((n) => set_.has(n.id) && !!n.highlighted !== on)) return;
+      set({
+        graph: {
+          ...graph,
+          nodes: graph.nodes.map((n) => {
+            if (!set_.has(n.id) || !!n.highlighted === on) return n;
+            if (on) return { ...n, highlighted: true };
+            const { highlighted: _, ...rest } = n;
+            return rest;
+          }),
+        },
+      });
+    },
+
+    toggleHighlighted(ids) {
+      const nodes = get().graph.nodes.filter((n) => ids.includes(n.id));
+      if (!nodes.length) return;
+      get().setHighlighted(ids, !nodes.every((n) => n.highlighted));
     },
 
     updateConfig(id, update) {

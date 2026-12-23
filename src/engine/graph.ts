@@ -87,6 +87,8 @@ export interface GraphNode {
   type: string;
   /** A name the user gave the node. Only for display: it never changes results. */
   name?: string;
+  /** Marked by the user to stand out on the canvas (a glow and a thicker outline). Only for display. */
+  highlighted?: boolean;
   config: unknown;
   position?: { x: number; y: number };
   /**

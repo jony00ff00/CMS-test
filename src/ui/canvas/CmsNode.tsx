@@ -2,6 +2,7 @@ import { Handle, Position, type Node, type NodeProps } from '@xyflow/react';
 import { memo, useState } from 'react';
 import { cleanClassNames, describeInsertion, nodeRegistry, refStatus, variantConfig, type GraphNode, type NodeResult, type ObjectNodeConfig, type SelectorConfig, type SelectorNodeConfig, type SnippetNodeConfig } from '../../engine';
 import { editorStore, useEditor } from '../../store/editor-store';
+import { NODE_COLORS, UNKNOWN_NODE_COLOR } from '../node-colors';
 
 export type CmsFlowNode = Node<Record<string, never>, 'cms'>;
 
@@ -25,8 +26,11 @@ function CmsNodeView({ id, selected }: NodeProps<CmsFlowNode>) {
 
   return (
     <div
-      className={`cms-node cms-node-${node.type} status-${status}${problems.length || upstream.length ? ' has-problems' : ''}${selected ? ' is-selected' : ''}`}
+      className={`cms-node cms-node-${node.type} status-${status}${problems.length || upstream.length ? ' has-problems' : ''}${selected ? ' is-selected' : ''}${node.highlighted ? ' is-highlighted' : ''}`}
       data-testid={`node-${id}`}
+      data-highlighted={node.highlighted || undefined}
+      // The glow takes the node's own colour.
+      style={node.highlighted ? ({ '--glow': NODE_COLORS[node.type] ?? UNKNOWN_NODE_COLOR } as React.CSSProperties) : undefined}
     >
       <header>
         <NodeTitle id={id} name={node.name} label={def.label} />
