@@ -4,10 +4,11 @@
 // order; each slide's shapes give titles, text, bullets and lists; notes pages give speaker notes. Placeholders
 // that do not say what they are (title, body, ...) are looked up in the slide's layout.
 // JSZip and xmldom are loaded on demand (mammoth uses them too, so .docx and .pptx share them).
+import type { Element as HastElement, ElementContent, Root } from 'hast';
 import type JSZipType from 'jszip';
 import { parseHtml } from './document';
 import { hashBytes } from './hash';
-import type { Asset, CmsDocument, PptxSlideInfo } from './types';
+import type { Asset, CmsDocument, PptxContentMode, PptxShapeInfo, PptxSlideInfo } from './types';
 
 export interface PptxOptions {
   fileName?: string;
@@ -19,7 +20,21 @@ export interface PptxOptions {
   slides?: string;
   /** Add `SLIDE_CSS`, so slides look like slides (cards with a number), in the preview and the exported page. Default true. */
   slideStyles?: boolean;
+  /**
+   * What to bring in. "slides" (default): full slides with their layout data (headings, lists, tables, pictures, and
+   * `data-pptx` keys that tie each paragraph to its place in the deck, so the deck can be written back, see
+   * pptx-export.ts). "text": plain paragraphs in reading order. "textImages": the same with the pictures.
+   */
+  content?: PptxContentMode;
+  /** Text modes only: each slide's text in a plain `<section class="slide">` with its title as a heading. Default true. */
+  slideBreaks?: boolean;
 }
+
+export const PPTX_CONTENT_MODES: { value: PptxContentMode; label: string; hint: string }[] = [
+  { value: 'slides', label: 'Full slides with layout', hint: 'Headings, lists, tables, pictures and charts, slide by slide. Needed to export a changed .pptx.' },
+  { value: 'text', label: 'Text only', hint: 'Plain paragraphs in reading order: no formatting, lists, tables or pictures.' },
+  { value: 'textImages', label: 'Text and pictures', hint: 'Plain paragraphs and the pictures, in reading order.' },
+];
 
 /**
  * Slides as cards with their number, notes in a muted box, simple table and picture styles. The labels come from
@@ -140,6 +155,8 @@ interface Paragraph {
   level: number;
   list: 'bullet' | 'number' | 'none';
   html: string;
+  /** Where it is in the deck: "<slide>/<shape id>[/<row>,<cell>]/<paragraph>" (see pptx-export.ts). */
+  key?: string;
 }
 
 interface Shape {
@@ -153,6 +170,8 @@ interface Shape {
   x: number;
   paragraphs: Paragraph[];
   html?: string;
+  /** Its place and size on the slide, for the layout model. */
+  info: PptxShapeInfo;
 }
 
 /** What reading a slide needs from the package. */
@@ -221,6 +240,9 @@ export async function importPptx(data: ArrayBuffer | Uint8Array, options: PptxOp
     .filter((r): r is Rel => !!r && r.type === 'slide' && !!zip.file(r.target))
     .map((r) => r.target);
 
+  const sldSz = kid(presentation, 'sldSz');
+  const slideSize = { cx: Number(attr(sldSz, 'cx') ?? 12192000), cy: Number(attr(sldSz, 'cy') ?? 6858000) };
+  const mode: PptxContentMode = options.content ?? 'slides';
   const range = parseSlideRange(options.slides, slideParts.length);
   warnings.push(...range.warnings);
   const includeNotes = options.includeNotes ?? true;
@@ -263,19 +285,22 @@ export async function importPptx(data: ArrayBuffer | Uint8Array, options: PptxOp
     const title = shapes.find((s) => s.kind === 'title');
     const titleText = title ? plain(title.paragraphs.map((p) => p.html).join(' ')) : '';
     const included = (!hidden || !!options.includeHidden) && (!range.slides || range.slides.has(number));
-    slidesInfo.push({ number, title: titleText || undefined, hidden, included, layout: layout.name });
+    const info: PptxSlideInfo = { number, title: titleText || undefined, hidden, included, layout: layout.name, shapes: shapes.map((s) => s.info) };
+    slidesInfo.push(info);
     if (!included) continue;
+    const keys: string[] = [];
 
     const attrs = [`class="slide"`, `data-slide="${number}"`];
     if (layout.name) attrs.push(`data-layout="${escapeHtml(layout.name)}"`);
     if (hidden) attrs.push('data-hidden=""');
     const body: string[] = [];
-    for (const shape of order(shapes)) body.push(renderShape(shape));
+    for (const shape of order(shapes)) body.push(renderShape(shape, keys));
     if (includeNotes) {
       const notesPart = [...slideRels.values()].find((r) => r.type === 'notesSlide')?.target;
-      const notes = notesPart ? await readNotes(await xml(notesPart), await rels(notesPart)) : [];
-      if (notes.some((p) => plain(p.html).trim())) body.push(`<aside class="speaker-notes">${renderParagraphs(notes, 'text')}</aside>`);
+      const notes = notesPart ? await readNotes(await xml(notesPart), await rels(notesPart), number) : [];
+      if (notes.some((p) => plain(p.html).trim())) body.push(`<aside class="speaker-notes">${renderParagraphs(notes, 'text', keys)}</aside>`);
     }
+    info.keys = keys;
     html.push(`<section ${attrs.join(' ')}>${body.join('')}</section>`);
   }
 
@@ -286,8 +311,19 @@ export async function importPptx(data: ArrayBuffer | Uint8Array, options: PptxOp
   doc.meta.title = slidesInfo.find((s) => s.included && s.title)?.title ?? doc.meta.title;
   doc.meta.warnings.push(...warnings);
   doc.assets = assets;
-  if (options.slideStyles ?? true) doc.meta.styles.push(SLIDE_CSS);
-  doc.meta.pptx = { slideCount: slideParts.length, slides: slidesInfo };
+  if (mode === 'slides') {
+    if (options.slideStyles ?? true) doc.meta.styles.push(SLIDE_CSS);
+  } else {
+    // Text modes: the same reading order, without the markup (and without the keys: such a deck is not written back).
+    doc.tree = flattenSlides(doc.tree, { images: mode === 'textImages', breaks: options.slideBreaks ?? true });
+    if (mode === 'text') doc.assets = {};
+    else {
+      const used = new Set(collectSrcs(doc.tree));
+      doc.assets = Object.fromEntries(Object.entries(assets).filter(([id]) => used.has(`asset:${id}`)));
+    }
+    for (const s of slidesInfo) delete s.keys;
+  }
+  doc.meta.pptx = { slideCount: slideParts.length, slides: slidesInfo, slideSize, mode, includeNotes, source: { name: options.fileName ?? 'deck.pptx', hash: hashBytes(bytes) } };
   return doc;
 }
 
@@ -307,12 +343,37 @@ function descendants(el: XmlElement | undefined, name: string): XmlElement[] {
 /** The content on a slide (groups read through), with each shape's position for reading order. */
 async function readShapes(tree: XmlElement | undefined, ctx: SlideContext): Promise<Shape[]> {
   const shapes: Shape[] = [];
-  const visit = async (container: XmlElement | undefined) => {
+  // Shapes in groups have the group's own coordinates: `place` maps them to the slide's.
+  type Place = (b: Box) => Box;
+  const visit = async (container: XmlElement | undefined, place: Place) => {
     for (const el of kids(container)) {
+      const props = kid(kids(el).find((k) => k.localName.startsWith('nv')), 'cNvPr');
+      const id = attr(props, 'id') ?? '';
+      const key = `${ctx.slide}/${id}`;
+      const info = (kind: PptxShapeInfo['kind'], xfrm: XmlElement | undefined, ph?: XmlElement, type?: string): PptxShapeInfo => {
+        const box = place(boxOf(xfrm));
+        const rot = Number(attr(xfrm, 'rot') ?? 0);
+        return {
+          key,
+          kind,
+          ...(attr(props, 'name') && { name: attr(props, 'name') }),
+          ...(ph && { placeholder: { ...(type && { type }), ...(attr(ph, 'idx') && { idx: attr(ph, 'idx') }) } }),
+          ...box,
+          ...(rot && { rot: rot / 60000 }),
+        };
+      };
       switch (el.localName) {
-        case 'grpSp':
-          await visit(el);
+        case 'grpSp': {
+          const xfrm = path(el, 'grpSpPr', 'xfrm');
+          const outer = boxOf(xfrm);
+          const chOff = kid(xfrm, 'chOff');
+          const chExt = kid(xfrm, 'chExt');
+          const ch = { x: Number(attr(chOff, 'x') ?? outer.x), y: Number(attr(chOff, 'y') ?? outer.y), cx: Number(attr(chExt, 'cx') ?? outer.cx), cy: Number(attr(chExt, 'cy') ?? outer.cy) };
+          const sx = ch.cx ? outer.cx / ch.cx : 1;
+          const sy = ch.cy ? outer.cy / ch.cy : 1;
+          await visit(el, (b) => place({ x: outer.x + (b.x - ch.x) * sx, y: outer.y + (b.y - ch.y) * sy, cx: b.cx * sx, cy: b.cy * sy }));
           break;
+        }
         case 'sp': {
           const ph = path(el, 'nvSpPr', 'nvPr', 'ph');
           const type = ph ? (attr(ph, 'type') ?? ctx.layoutTypes.get(attr(ph, 'idx') ?? '') ?? 'body') : undefined;
@@ -321,19 +382,27 @@ async function readShapes(tree: XmlElement | undefined, ctx: SlideContext): Prom
           if (!txBody) break;
           const kind: Shape['kind'] =
             type === 'title' || type === 'ctrTitle' ? 'title' : type === 'subTitle' ? 'subtitle' : type ? 'body' : 'text';
-          const paragraphs = readParagraphs(txBody, kind === 'body', ctx.rels);
+          const paragraphs = readParagraphs(txBody, kind === 'body', ctx.rels, key);
           if (!paragraphs.some((p) => plain(p.html).trim())) break;
-          shapes.push({ kind, centred: type === 'ctrTitle', ...position(path(el, 'spPr', 'xfrm')), paragraphs });
+          const xfrm = path(el, 'spPr', 'xfrm');
+          shapes.push({ kind, centred: type === 'ctrTitle', ...position(xfrm), paragraphs, info: info(kind, xfrm, ph, type) });
           break;
         }
         case 'pic': {
           const html = await readPicture(el, ctx);
-          if (html) shapes.push({ kind: 'block', placeholder: !!path(el, 'nvPicPr', 'nvPr', 'ph'), ...position(path(el, 'spPr', 'xfrm')), paragraphs: [], html });
+          const ph = path(el, 'nvPicPr', 'nvPr', 'ph');
+          const xfrm = path(el, 'spPr', 'xfrm');
+          if (html) shapes.push({ kind: 'block', placeholder: !!ph, ...position(xfrm), paragraphs: [], html: withShapeKey(html, key), info: info('picture', xfrm, ph, attr(ph, 'type')) });
           break;
         }
         case 'graphicFrame': {
-          const html = await readGraphicFrame(el, ctx);
-          if (html) shapes.push({ kind: 'block', placeholder: !!path(el, 'nvGraphicFramePr', 'nvPr', 'ph'), ...position(kid(el, 'xfrm')), paragraphs: [], html });
+          const html = await readGraphicFrame(el, ctx, key);
+          const ph = path(el, 'nvGraphicFramePr', 'nvPr', 'ph');
+          const xfrm = kid(el, 'xfrm');
+          const data = path(el, 'graphic', 'graphicData');
+          const uri = attr(data, 'uri') ?? '';
+          const kind: PptxShapeInfo['kind'] = kid(data, 'tbl') ? 'table' : uri.endsWith('/chart') ? 'chart' : uri.endsWith('/diagram') ? 'smartart' : 'other';
+          if (html) shapes.push({ kind: 'block', placeholder: !!ph, ...position(xfrm), paragraphs: [], html: withShapeKey(html, key), info: info(kind, xfrm, ph, attr(ph, 'type')) });
           break;
         }
         default:
@@ -341,14 +410,30 @@ async function readShapes(tree: XmlElement | undefined, ctx: SlideContext): Prom
       }
     }
   };
-  await visit(tree);
+  await visit(tree, (b) => b);
   return shapes;
 }
+
+interface Box {
+  x: number;
+  y: number;
+  cx: number;
+  cy: number;
+}
+
+const boxOf = (xfrm: XmlElement | undefined): Box => {
+  const off = kid(xfrm, 'off');
+  const ext = kid(xfrm, 'ext');
+  return { x: Number(attr(off, 'x') ?? 0), y: Number(attr(off, 'y') ?? 0), cx: Number(attr(ext, 'cx') ?? 0), cy: Number(attr(ext, 'cy') ?? 0) };
+};
 
 const position = (xfrm: XmlElement | undefined) => {
   const off = kid(xfrm, 'off');
   return { x: Number(attr(off, 'x') ?? 0), y: Number(attr(off, 'y') ?? 0) };
 };
+
+/** Mark a block's outer element with the shape it came from. */
+const withShapeKey = (html: string, key: string) => html.replace(/^<(\w+)/, `<$1 data-pptx-shape="${key}"`);
 
 /** A picture: stored as an asset (once per image), with its alt text, size and link. */
 async function readPicture(pic: XmlElement, ctx: SlideContext): Promise<string | undefined> {
@@ -386,10 +471,10 @@ async function readPicture(pic: XmlElement, ctx: SlideContext): Promise<string |
 }
 
 /** Tables, charts (as a table of their data), SmartArt (as a list); other objects are reported. */
-async function readGraphicFrame(frame: XmlElement, ctx: SlideContext): Promise<string | undefined> {
+async function readGraphicFrame(frame: XmlElement, ctx: SlideContext, key: string): Promise<string | undefined> {
   const data = path(frame, 'graphic', 'graphicData');
   const uri = attr(data, 'uri') ?? '';
-  if (kid(data, 'tbl')) return renderTable(kid(data, 'tbl')!, ctx.rels);
+  if (kid(data, 'tbl')) return renderTable(kid(data, 'tbl')!, ctx.rels, key);
   if (uri.endsWith('/chart')) {
     const part = ctx.rels.get(relId(kid(data, 'chart')) ?? '')?.target;
     const chart = part ? await ctx.xml(part) : undefined;
@@ -408,28 +493,30 @@ async function readGraphicFrame(frame: XmlElement, ctx: SlideContext): Promise<s
   return undefined;
 }
 
-function cellContent(tc: XmlElement, rels: Map<string, Rel>): string {
-  const paragraphs = readParagraphs(kid(tc, 'txBody') ?? tc, false, rels).filter((p) => plain(p.html).trim());
-  // One plain paragraph goes straight into the cell; more keep their paragraphs and lists.
-  if (paragraphs.length === 1 && paragraphs[0].list === 'none') return paragraphs[0].html;
-  return renderParagraphs(paragraphs, 'text');
+function cellContent(tc: XmlElement, rels: Map<string, Rel>, cellKey: string): { attrs: string; html: string } {
+  const paragraphs = readParagraphs(kid(tc, 'txBody') ?? tc, false, rels, cellKey).filter((p) => plain(p.html).trim());
+  // One plain paragraph goes straight into the cell (which then holds its key); more keep their paragraphs and lists.
+  if (paragraphs.length === 1 && paragraphs[0].list === 'none') return { attrs: ` data-pptx="${paragraphs[0].key}"`, html: paragraphs[0].html };
+  return { attrs: '', html: renderParagraphs(paragraphs, 'text') };
 }
 
 /** A table, with merged cells as colspan / rowspan and the first row as headers when the table says so. */
-function renderTable(tbl: XmlElement, rels: Map<string, Rel>): string {
+function renderTable(tbl: XmlElement, rels: Map<string, Rel>, key: string): string {
   const header = attr(kid(tbl, 'tblPr'), 'firstRow') === '1';
   const rows = kids(tbl, 'tr').map((tr, r) => {
     const th = header && r === 0;
     const cells = kids(tr, 'tc')
+      .map((tc, c) => ({ tc, c }))
       // Cells covered by a merged cell are listed too, marked hMerge / vMerge: they are not separate cells.
-      .filter((tc) => attr(tc, 'hMerge') !== '1' && attr(tc, 'vMerge') !== '1')
-      .map((tc) => {
+      .filter(({ tc }) => attr(tc, 'hMerge') !== '1' && attr(tc, 'vMerge') !== '1')
+      .map(({ tc, c }) => {
         const span = [
           Number(attr(tc, 'gridSpan') ?? 1) > 1 ? ` colspan="${attr(tc, 'gridSpan')}"` : '',
           Number(attr(tc, 'rowSpan') ?? 1) > 1 ? ` rowspan="${attr(tc, 'rowSpan')}"` : '',
         ].join('');
         const tag = th ? 'th' : 'td';
-        return `<${tag}${span}>${cellContent(tc, rels)}</${tag}>`;
+        const cell = cellContent(tc, rels, `${key}/${r},${c}`);
+        return `<${tag}${span}${cell.attrs}>${cell.html}</${tag}>`;
       });
     return `<tr>${cells.join('')}</tr>`;
   });
@@ -518,8 +605,8 @@ function order(shapes: Shape[]): Shape[] {
   return [...shapes].sort((a, b) => rank(a) - rank(b) || a.y - b.y || a.x - b.x);
 }
 
-function readParagraphs(txBody: XmlElement, bulletsByDefault: boolean, slideRels: Map<string, Rel>): Paragraph[] {
-  return kids(txBody, 'p').map((p) => {
+function readParagraphs(txBody: XmlElement, bulletsByDefault: boolean, slideRels: Map<string, Rel>, keyPrefix?: string): Paragraph[] {
+  return kids(txBody, 'p').map((p, index) => {
     const pPr = kid(p, 'pPr');
     const level = Math.min(8, Number(attr(pPr, 'lvl') ?? 0));
     const list: Paragraph['list'] = kid(pPr, 'buAutoNum')
@@ -536,7 +623,7 @@ function readParagraphs(txBody: XmlElement, bulletsByDefault: boolean, slideRels
       if (r.localName === 'br') parts.push('<br>');
       else if (r.localName === 'r' || r.localName === 'fld') parts.push(renderRun(r, slideRels));
     }
-    return { level, list, html: parts.join('') };
+    return { level, list, html: parts.join(''), ...(keyPrefix && { key: `${keyPrefix}/${index}` }) };
   });
 }
 
@@ -565,18 +652,30 @@ function renderRun(r: XmlElement, slideRels: Map<string, Rel>): string {
 
 const plain = (html: string) => html.replace(/<[^>]*>/g, '').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&amp;/g, '&');
 
-function renderShape(shape: Shape): string {
-  if (shape.kind === 'block') return shape.html ?? '';
+function renderShape(shape: Shape, keys: string[]): string {
+  if (shape.kind === 'block') {
+    for (const m of (shape.html ?? '').matchAll(/data-pptx="([^"]+)"/g)) keys.push(m[1]);
+    return shape.html ?? '';
+  }
   if (shape.kind === 'title') {
     const tag = shape.centred ? 'h1' : 'h2';
-    return `<${tag}>${shape.paragraphs.map((p) => p.html).filter((h) => plain(h).trim()).join('<br>')}</${tag}>`;
+    const lines = shape.paragraphs.filter((p) => plain(p.html).trim());
+    const lineKeys = lines.flatMap((p) => (p.key ? [p.key] : []));
+    keys.push(...lineKeys);
+    // Each line of the title is a paragraph of its own in the deck: their keys in order, one per line.
+    return `<${tag}${lineKeys.length ? ` data-pptx="${lineKeys.join(' ')}"` : ''}>${lines.map((p) => p.html).join('<br>')}</${tag}>`;
   }
-  return renderParagraphs(shape.paragraphs, shape.kind === 'subtitle' ? 'subtitle' : 'text');
+  return renderParagraphs(shape.paragraphs, shape.kind === 'subtitle' ? 'subtitle' : 'text', keys);
 }
 
 /** Paragraphs as <p>, and runs of list paragraphs as nested <ul> / <ol> by level. */
-function renderParagraphs(paragraphs: Paragraph[], kind: 'text' | 'subtitle'): string {
+function renderParagraphs(paragraphs: Paragraph[], kind: 'text' | 'subtitle', keys?: string[]): string {
   const out: string[] = [];
+  const keyAttr = (p: Paragraph) => {
+    if (!p.key) return '';
+    keys?.push(p.key);
+    return ` data-pptx="${p.key}"`;
+  };
   // Open lists, innermost last: each has its tag and whether its last <li> is still open.
   const open: { tag: 'ul' | 'ol'; level: number }[] = [];
   const closeTo = (level: number) => {
@@ -586,7 +685,7 @@ function renderParagraphs(paragraphs: Paragraph[], kind: 'text' | 'subtitle'): s
     if (!plain(p.html).trim()) continue;
     if (p.list === 'none') {
       closeTo(-1);
-      out.push(kind === 'subtitle' ? `<p class="subtitle">${p.html}</p>` : `<p>${p.html}</p>`);
+      out.push(kind === 'subtitle' ? `<p class="subtitle"${keyAttr(p)}>${p.html}</p>` : `<p${keyAttr(p)}>${p.html}</p>`);
       continue;
     }
     const tag = p.list === 'number' ? 'ol' : 'ul';
@@ -597,10 +696,10 @@ function renderParagraphs(paragraphs: Paragraph[], kind: 'text' | 'subtitle'): s
     }
     const current = open[open.length - 1];
     if (current && current.level === p.level) {
-      out.push(`</li><li>${p.html}`);
+      out.push(`</li><li${keyAttr(p)}>${p.html}`);
     } else {
       // A deeper level (or the first item): a new list, inside the open item when there is one.
-      out.push(`<${tag}><li>${p.html}`);
+      out.push(`<${tag}><li${keyAttr(p)}>${p.html}`);
       open.push({ tag, level: p.level });
     }
   }
@@ -608,14 +707,92 @@ function renderParagraphs(paragraphs: Paragraph[], kind: 'text' | 'subtitle'): s
   return out.join('');
 }
 
-async function readNotes(notes: XmlElement | undefined, notesRels: Map<string, Rel>): Promise<Paragraph[]> {
+async function readNotes(notes: XmlElement | undefined, notesRels: Map<string, Rel>, slide: number): Promise<Paragraph[]> {
   if (!notes) return [];
   const out: Paragraph[] = [];
   for (const sp of descendants(path(notes, 'cSld', 'spTree'), 'sp')) {
     const type = attr(path(sp, 'nvSpPr', 'nvPr', 'ph'), 'type');
     if (type !== 'body') continue;
     const txBody = kid(sp, 'txBody');
-    if (txBody) out.push(...readParagraphs(txBody, false, notesRels));
+    // Notes paragraphs: "<slide>/n<shape id>/<paragraph>".
+    if (txBody) out.push(...readParagraphs(txBody, false, notesRels, `${slide}/n${attr(path(sp, 'nvSpPr', 'cNvPr'), 'id') ?? ''}`));
   }
+  return out;
+}
+
+// ---------------------------------------------------------------------------------------------
+// Text modes: the slides' content without the markup, in the same reading order.
+
+const HEADINGS = new Set(['h1', 'h2', 'h3', 'h4', 'h5', 'h6']);
+const classes = (el: HastElement) => (Array.isArray(el.properties.className) ? el.properties.className.map(String) : []);
+
+/** An element's text, with line breaks as spaces and whitespace collapsed. `skip`: child elements to leave out. */
+function lineOf(el: HastElement, skip: (e: HastElement) => boolean = () => false): string {
+  const parts: string[] = [];
+  const walk = (n: ElementContent) => {
+    if (n.type === 'text') parts.push(n.value);
+    else if (n.type === 'element') {
+      if (n.tagName === 'br') parts.push(' ');
+      else if (!skip(n)) n.children.forEach(walk);
+    }
+  };
+  el.children.forEach(walk);
+  return parts.join('').replace(/\s+/g, ' ').trim();
+}
+
+const element = (tagName: string, properties: HastElement['properties'], children: ElementContent[] = []): HastElement => ({ type: 'element', tagName, properties, children });
+const paragraph = (text: string): HastElement[] => (text ? [element('p', {}, [{ type: 'text', value: text }])] : []);
+
+function flattenSlides(tree: Root, opts: { images: boolean; breaks: boolean }): Root {
+  const flat = (n: ElementContent): HastElement[] => {
+    if (n.type !== 'element') return [];
+    const tag = n.tagName;
+    const cls = classes(n);
+    if (HEADINGS.has(tag)) {
+      const text = lineOf(n);
+      return text ? [opts.breaks ? element('h2', {}, [{ type: 'text', value: text }]) : element('p', {}, [{ type: 'text', value: text }])] : [];
+    }
+    if (tag === 'p') return paragraph(lineOf(n));
+    if (tag === 'li') return [...paragraph(lineOf(n, (e) => e.tagName === 'ul' || e.tagName === 'ol')), ...n.children.flatMap((c) => (c.type === 'element' && (c.tagName === 'ul' || c.tagName === 'ol') ? flat(c) : []))];
+    if (tag === 'tr') {
+      const cells = n.children.flatMap((c) => (c.type === 'element' && (c.tagName === 'td' || c.tagName === 'th') ? [lineOf(c)] : [])).filter(Boolean);
+      return paragraph(cells.join(' · '));
+    }
+    if (tag === 'figure' && cls.includes('slide-chart')) {
+      const caption = n.children.find((c): c is HastElement => c.type === 'element' && c.tagName === 'figcaption');
+      return caption ? paragraph(lineOf(caption)) : [];
+    }
+    if (tag === 'img') {
+      if (!opts.images) return [];
+      const { src, alt, width } = n.properties;
+      return [element('img', { src, alt: alt ?? '', ...(width !== undefined && { width }) })];
+    }
+    if (tag === 'aside' && cls.includes('speaker-notes')) {
+      const inner = n.children.flatMap(flat);
+      return inner.length ? [element('aside', { className: ['speaker-notes'] }, inner)] : [];
+    }
+    return n.children.flatMap(flat);
+  };
+  const out: ElementContent[] = [];
+  for (const node of tree.children) {
+    if (node.type !== 'element') continue;
+    if (node.tagName === 'section' && classes(node).includes('slide')) {
+      const inner = node.children.flatMap(flat);
+      if (opts.breaks) {
+        const { dataSlide, dataHidden } = node.properties;
+        out.push(element('section', { className: ['slide'], dataSlide, ...(dataHidden !== undefined && { dataHidden }) }, inner), { type: 'text', value: '\n' });
+      } else out.push(...inner);
+    } else out.push(...flat(node));
+  }
+  return { type: 'root', children: out };
+}
+
+function collectSrcs(tree: Root): string[] {
+  const out: string[] = [];
+  const walk = (n: Root | ElementContent) => {
+    if (n.type === 'element' && n.tagName === 'img' && typeof n.properties.src === 'string') out.push(n.properties.src);
+    if ('children' in n) (n.children as ElementContent[]).forEach(walk);
+  };
+  walk(tree);
   return out;
 }

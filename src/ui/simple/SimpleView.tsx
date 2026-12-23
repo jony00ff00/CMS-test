@@ -2,7 +2,8 @@
 // pages that come out (preview and download). Every change goes into the graph, so the node editor shows it too.
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { progressOf, type SimpleStep } from '../../simple/model';
-import { startOneDocument, startTextIntoCode, startUpdateFromVersion } from '../../simple/edit';
+import { setPptxMode, startOneDocument, startTextIntoCode, startUpdateFromVersion } from '../../simple/edit';
+import { pptxSettingsFor } from '../pptx-mode';
 import { editorStore, useEditor } from '../../store/editor-store';
 import { ExampleButtons } from '../canvas/Canvas';
 import { ProjectToolbar } from '../canvas/ProjectToolbar';
@@ -156,11 +157,15 @@ function StartFrom() {
   const [versions, setVersions] = useState<{ page?: File; original?: File; updated?: File }>({});
   const notify = (t: string) => editorStore.getState().notify('error', t);
 
-  const one = async (file: File | undefined) => {
+  const one = async (file: File | undefined, owner: Document) => {
     if (!file) return;
     const stored = await readDocument(file);
     if (!stored) return notify(`${file.name} is not a document this editor reads (.html, .docx, .pptx or .json).`);
-    editorStore.getState().applyGraph(startOneDocument(stored), [stored]);
+    const pptx = await pptxSettingsFor(file.name, owner);
+    if (!pptx) return;
+    const graph = startOneDocument(stored);
+    const source = graph.nodes.find((n) => n.type === 'documentSource')!;
+    editorStore.getState().applyGraph(pptx.content ? setPptxMode(graph, source.id, pptx.content) : graph, [stored]);
   };
 
   const two = async () => {
@@ -189,7 +194,7 @@ function StartFrom() {
           <p className="muted">A Word, PowerPoint, HTML or JSON document becomes a web page. Then add pictures and videos, and more pages.</p>
           <label className="button-like">
             Choose a document…
-            <input type="file" className="visually-hidden" aria-label="Document" accept=".html,.htm,.docx,.pptx,.json" onChange={(e) => void one(e.target.files?.[0])} />
+            <input type="file" className="visually-hidden" aria-label="Document" accept=".html,.htm,.docx,.pptx,.json" onChange={(e) => void one(e.target.files?.[0], e.target.ownerDocument)} />
           </label>
         </section>
         <section className="start-card">

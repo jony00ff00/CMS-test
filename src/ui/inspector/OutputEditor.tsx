@@ -1,4 +1,4 @@
-import { nodeRegistry, type CmsDocument, type GraphNode, type NodeResult, type OutputConfig } from '../../engine';
+import { nodeRegistry, pptxExportBlocker, PPTX_MIME, type CmsDocument, type GraphNode, type NodeResult, type OutputConfig } from '../../engine';
 import { editorStore, useEditor } from '../../store/editor-store';
 import { download } from '../download';
 import { nodeLabel } from '../node-label';
@@ -23,10 +23,14 @@ export function OutputEditor({ node }: { node: GraphNode }) {
   const problems = result?.upstreamProblems?.length ?? 0;
   const ok = result?.status === 'ok' && !(config.strict && problems);
   const baseName = (input?.meta.fileName ?? 'output').replace(/\.[^.]+$/, '');
+  // Made from a deck: it can be written back into it (when brought in as full slides).
+  const deck = input?.meta.pptx;
+  const pptxBlocker = input ? pptxExportBlocker(input) : undefined;
 
   const save = () => {
     if (!ok) return;
-    if (format === 'json') download(`${baseName}.edited.json`, result.outputs.json as string, 'application/json');
+    if (format === 'pptx') download(`${baseName}.edited.pptx`, new Blob([result.outputs.pptx as BlobPart], { type: PPTX_MIME }), PPTX_MIME);
+    else if (format === 'json') download(`${baseName}.edited.json`, result.outputs.json as string, 'application/json');
     else download(`${baseName}${format === 'slides' ? '.slides' : ''}.html`, result.outputs.html as string, 'text/html');
   };
 
@@ -88,12 +92,16 @@ export function OutputEditor({ node }: { node: GraphNode }) {
           { value: 'html', label: 'Web page (HTML)' },
           { value: 'json', label: 'JSON file (changed fields written back)' },
           { value: 'slides', label: 'Slide deck (one slide at a time)' },
+          ...(deck || format === 'pptx' ? [{ value: 'pptx' as const, label: 'PowerPoint deck (.pptx)' }] : []),
         ]}
         hint={
           appended
             ? 'Documents shown one after another can only be made into a web page.'
             : format === 'json'
             ? 'Only the mapped fields change; everything else in the file stays as it was.'
+            : format === 'pptx'
+            ? (pptxBlocker ??
+              'The original deck with the page’s changes: changed, new and removed text, removed pictures and slides, slides shown twice copied, in the page’s order. Layouts, themes and positions stay as they were.')
             : format === 'slides'
             ? 'A page that shows one slide at a time: arrow keys, Space, Page Up / Down, Home / End, N for speaker notes. Documents without slides get a new slide at each heading.'
             : input?.meta.json && !jsonPossible
@@ -102,7 +110,9 @@ export function OutputEditor({ node }: { node: GraphNode }) {
         }
         onChange={(f) => update({ format: f })}
       />
-      {format === 'json' ? (
+      {format === 'pptx' ? (
+        ok && result.info.format === 'pptx' && <PptxSummary info={result.info} />
+      ) : format === 'json' ? (
         <CheckboxField
           label="Include snippet CSS and JavaScript"
           checked={!!config.jsonAssets}
@@ -144,7 +154,7 @@ export function OutputEditor({ node }: { node: GraphNode }) {
         </p>
       )}
       <button type="button" className="primary" onClick={save} disabled={!ok}>
-        {format === 'json' ? 'Download JSON' : 'Download HTML'}
+        {format === 'pptx' ? 'Download PowerPoint' : format === 'json' ? 'Download JSON' : 'Download HTML'}
       </button>
       {ok && format === 'json' && (
         <details className="advanced">
@@ -153,5 +163,22 @@ export function OutputEditor({ node }: { node: GraphNode }) {
         </details>
       )}
     </>
+  );
+}
+
+/** What writing the deck back changed. */
+function PptxSummary({ info }: { info: NodeResult['info'] }) {
+  const n = (k: string) => Number(info[k] ?? 0);
+  const parts = [
+    n('changed') && `${n('changed')} paragraph${n('changed') === 1 ? '' : 's'} changed`,
+    n('added') && `${n('added')} added`,
+    n('removed') && `${n('removed')} removed`,
+    n('slidesRemoved') && `${n('slidesRemoved')} slide${n('slidesRemoved') === 1 ? '' : 's'} removed`,
+    n('slidesCopied') && `${n('slidesCopied')} slide${n('slidesCopied') === 1 ? '' : 's'} copied`,
+  ].filter(Boolean);
+  return (
+    <p className="hint" role="status" aria-label="Deck changes">
+      {n('slides')} slides. {parts.length ? `${parts.join(', ')}.` : 'Nothing changed yet: the deck is written back as it was.'}
+    </p>
   );
 }

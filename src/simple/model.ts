@@ -4,6 +4,7 @@ import {
   downstreamOf, isRepeatRow, outputVariant, topologicalSort, variantConfig, type CmsDocument, type DocumentSourceConfig, type FillReport, type FillRow,
   type Graph, type GraphNode, type InsertContent, type InsertionPoint, type InsertItem, type NodeResult, type ObjectNodeConfig, type ObjectPlace,
   type OutputConfig, type SelectorConfig, type SnippetNodeConfig, type StoredFile, type UpdateChange, type UpdateNodeConfig,
+  PPTX_MIME,
 } from '../engine';
 
 export type DocKind = 'html' | 'docx' | 'pptx' | 'json' | 'other';
@@ -95,7 +96,7 @@ export interface SimplePage {
   name: string;
   /** Page variant ("" for the nodes' own settings). */
   variant: string;
-  format: 'html' | 'json' | 'slides';
+  format: 'html' | 'json' | 'slides' | 'pptx';
   strict: boolean;
   status: NodeResult['status'] | 'none';
   message?: string;
@@ -678,7 +679,8 @@ function describePage(graph: Graph, output: GraphNode, results: Results): Simple
   const input = incoming(graph, output.id, 'document')[0];
   const doc = input ? (resultFor(results, input.source, outputVariant(output))?.outputs[input.sourcePort] as CmsDocument | undefined) : undefined;
   const fileName = pageFileName(output, doc?.meta.fileName, format);
-  const ok = result?.status === 'ok';
+  // Ready only once the result holds the chosen format (just after the format changed it may still be the old one).
+  const ok = result?.status === 'ok' && !!pageContent(result, format);
   const blocked = !!config.strict && problems.length > 0;
   return {
     outputId: output.id,
@@ -705,14 +707,16 @@ export function pageFileName(output: GraphNode, sourceName: string | undefined, 
   const variant = outputVariant(output);
   const suffix = variant ? `-${variant.toLowerCase().replace(/\s+/g, '-')}` : '';
   if (format === 'json') return `${base}${suffix}.edited.json`;
+  if (format === 'pptx') return `${base}${suffix}.edited.pptx`;
   return `${base}${suffix}${format === 'slides' ? '.slides' : ''}.html`;
 }
 
 const slug = (s: string) => s.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '-').replace(/^-+|-+$/g, '') || 'page';
 
 /** The page's content to download (undefined when there is none yet). */
-export function pageContent(result: NodeResult | undefined, format: SimplePage['format']): { content: string; type: string } | undefined {
+export function pageContent(result: NodeResult | undefined, format: SimplePage['format']): { content: string | Uint8Array; type: string } | undefined {
   if (result?.status !== 'ok') return undefined;
+  if (format === 'pptx') return ArrayBuffer.isView(result.outputs.pptx) ? { content: result.outputs.pptx as Uint8Array, type: PPTX_MIME } : undefined;
   if (format === 'json') return typeof result.outputs.json === 'string' ? { content: result.outputs.json, type: 'application/json' } : undefined;
   return typeof result.outputs.html === 'string' ? { content: result.outputs.html, type: 'text/html' } : undefined;
 }

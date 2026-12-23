@@ -1,6 +1,7 @@
 import { useState } from 'react';
-import { suggestFillRows, type CmsDocument, type DocumentSourceConfig } from '../../engine';
-import { addDocument, removeDocument, replaceDocumentFile, setDocumentOptions, setFillRows } from '../../simple/edit';
+import { PPTX_CONTENT_MODES, suggestFillRows, type CmsDocument, type DocumentSourceConfig, type PptxContentMode } from '../../engine';
+import { addDocument, removeDocument, replaceDocumentFile, setDocumentOptions, setFillRows, setPptxMode } from '../../simple/edit';
+import { pptxSettingsFor } from '../pptx-mode';
 import type { DocKind, ProjectSummary, SimpleDocument } from '../../simple/model';
 import { editorStore, useEditor, type EditorState } from '../../store/editor-store';
 import { readDocument, StatusDot, useSimple } from './shared';
@@ -9,12 +10,16 @@ const KIND_LABELS: Record<DocKind, string> = { html: 'HTML', docx: 'Word', pptx:
 const ACCEPT = '.html,.htm,.docx,.pptx,.json';
 
 export function DocumentsStep({ summary }: { summary: ProjectSummary }) {
-  const add = async (file: File | undefined) => {
+  // `doc`: the document the input is in (the Simple view may be in its own window): the dialog opens there.
+  const add = async (file: File | undefined, doc: Document) => {
     if (!file) return;
     const stored = await readDocument(file);
     if (!stored) return editorStore.getState().notify('error', `${file.name} is not a document this editor reads (.html, .docx, .pptx or .json).`);
+    const pptx = await pptxSettingsFor(file.name, doc);
+    if (!pptx) return;
     const state = editorStore.getState();
-    state.applyGraph(addDocument(state.graph, stored).graph, [stored]);
+    const added = addDocument(state.graph, stored);
+    state.applyGraph(pptx.content ? setPptxMode(added.graph, added.nodeId, pptx.content) : added.graph, [stored]);
   };
   return (
     <>
@@ -27,7 +32,7 @@ export function DocumentsStep({ summary }: { summary: ProjectSummary }) {
       {summary.fill && <FillSummaryView summary={summary} />}
       <label className="button-like add-button">
         + Add document…
-        <input type="file" className="visually-hidden" aria-label="Add document" accept={ACCEPT} onChange={(e) => void add(e.target.files?.[0])} />
+        <input type="file" className="visually-hidden" aria-label="Add document" accept={ACCEPT} onChange={(e) => void add(e.target.files?.[0], e.target.ownerDocument)} />
       </label>
       {summary.documents.length > 0 && <p className="muted small">A document added here goes at the end of every page.</p>}
     </>
@@ -37,12 +42,15 @@ export function DocumentsStep({ summary }: { summary: ProjectSummary }) {
 function DocumentCard({ doc }: { doc: SimpleDocument }) {
   const { marked } = useSimple();
   const [showWarnings, setShowWarnings] = useState(false);
-  const replace = async (file: File | undefined) => {
+  const replace = async (file: File | undefined, owner: Document) => {
     if (!file) return;
     const stored = await readDocument(file);
     if (!stored) return editorStore.getState().notify('error', `${file.name} is not a document this editor reads (.html, .docx, .pptx or .json).`);
+    const pptx = await pptxSettingsFor(file.name, owner);
+    if (!pptx) return;
     const state = editorStore.getState();
-    state.applyGraph(replaceDocumentFile(state.graph, doc.nodeId, stored, state.files), [stored]);
+    const replaced = replaceDocumentFile(state.graph, doc.nodeId, stored, state.files);
+    state.applyGraph(/\.pptx$/i.test(file.name) ? setPptxMode(replaced, doc.nodeId, pptx.content) : replaced, [stored]);
   };
   const remove = () => {
     if (!window.confirm(`Remove “${doc.name}” from the project? Pages made from it will be empty until another document is chosen.`)) return;
@@ -80,6 +88,23 @@ function DocumentCard({ doc }: { doc: SimpleDocument }) {
       )}
       {doc.kind === 'pptx' && (
         <div className="card-options small">
+          <label className="slides-field">
+            Bring in
+            <select
+              aria-label="Bring in"
+              value={doc.config.pptx?.content ?? 'slides'}
+              onChange={(e) => {
+                const state = editorStore.getState();
+                state.applyGraph(setPptxMode(state.graph, doc.nodeId, e.target.value as PptxContentMode));
+              }}
+            >
+              {PPTX_CONTENT_MODES.map((m) => (
+                <option key={m.value} value={m.value}>
+                  {m.label}
+                </option>
+              ))}
+            </select>
+          </label>
           <label className="inline-check">
             <input type="checkbox" checked={doc.config.pptx?.includeNotes ?? true} onChange={(e) => options({ pptx: { ...doc.config.pptx, includeNotes: e.target.checked } })} />
             Speaker notes
@@ -125,7 +150,7 @@ function DocumentCard({ doc }: { doc: SimpleDocument }) {
       <div className="card-actions">
         <label className="button-like small-button">
           Replace file…
-          <input type="file" className="visually-hidden" aria-label={`Replace ${doc.name}`} accept={ACCEPT} onChange={(e) => void replace(e.target.files?.[0])} />
+          <input type="file" className="visually-hidden" aria-label={`Replace ${doc.name}`} accept={ACCEPT} onChange={(e) => void replace(e.target.files?.[0], e.target.ownerDocument)} />
         </label>
         <button type="button" className="ghost small-button danger" onClick={remove}>
           Remove

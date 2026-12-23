@@ -3,7 +3,7 @@
 import {
   cleanVariantName, downstreamOf, nodeRegistry, outputVariant, variantConfig, variantDifference, withVariantSettings, type DocumentSourceConfig,
   type Graph, type GraphEdge, type GraphNode, type InsertContent, type InsertionPoint, type InsertItem, type InsertPlace, type NodeRegistry,
-  type ObjectNodeConfig, type OutputConfig, type SelectorConfig, type StoredFile, type FillRow, type UpdateDecision, type UpdateNodeConfig,
+  type ObjectNodeConfig, type OutputConfig, type SelectorConfig, type StoredFile, type FillRow, type UpdateDecision, type UpdateNodeConfig, type PptxContentMode,
 } from '../engine';
 import { pruneGroups } from '../store/groups';
 import { docKind, documentSourceInto, pagesAfter } from './model';
@@ -63,6 +63,16 @@ export function replaceDocumentFile(graph: Graph, nodeId: string, file: StoredFi
 
 export function setDocumentOptions(graph: Graph, nodeId: string, patch: Partial<DocumentSourceConfig>): Graph {
   return withNode(graph, nodeId, (node) => ({ ...node, config: { ...(node.config as DocumentSourceConfig), ...patch } }));
+}
+
+/** How a deck is brought in (see `PptxOptions.content`): "slides" (the default) leaves no setting behind. */
+export function setPptxMode(graph: Graph, nodeId: string, content: PptxContentMode | undefined): Graph {
+  return withNode(graph, nodeId, (node) => {
+    const config = node.config as DocumentSourceConfig;
+    const { content: _old, ...rest } = config.pptx ?? {};
+    const pptx = content && content !== 'slides' ? { ...rest, content } : rest;
+    return { ...node, config: { ...config, pptx: Object.keys(pptx).length ? pptx : undefined } };
+  });
 }
 
 /**

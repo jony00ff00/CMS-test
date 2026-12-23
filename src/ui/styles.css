@@ -105,7 +105,9 @@ input:focus, select:focus, textarea:focus, button:focus-visible { outline: 2px s
 @container (max-width: 640px) {
   .canvas .react-flow__panel.top.left { right: 15px; flex-wrap: wrap; }
   .canvas .react-flow__panel.top.left button { font-size: 0.8rem; padding: 0.25rem 0.5rem; }
-  .canvas .react-flow__panel.top.right { top: auto; bottom: 0; }
+  /* Clear of the zoom controls at the bottom left: the buttons wrap upwards instead of covering them. */
+  .canvas .react-flow__panel.top.right { top: auto; bottom: 0; left: 52px; }
+  .canvas .react-flow__panel.top.right .project-toolbar-buttons { flex-wrap: wrap; justify-content: flex-end; }
   .canvas .react-flow__panel.top.right button { font-size: 0.8rem; padding: 0.25rem 0.5rem; }
   .canvas .react-flow__minimap { display: none; }
 }
@@ -535,7 +537,7 @@ body.simple-window { margin: 0; height: 100vh; overflow: auto; }
 .card-text > * { overflow-wrap: anywhere; }
 .card-actions { display: flex; flex-wrap: wrap; gap: 0.4rem; align-items: center; }
 .card-options { display: flex; flex-wrap: wrap; gap: 0.4rem 1rem; align-items: center; }
-.slides-field { display: inline-flex; gap: 0.4rem; align-items: center; }
+.slides-field { display: inline-flex; gap: 0.4rem; align-items: center; white-space: nowrap; }
 .slides-field input { width: 8rem; }
 .small-button { padding: 0.2rem 0.55rem; font-size: 0.8rem; }
 .button-like {
@@ -669,3 +671,14 @@ body.simple-window { margin: 0; height: 100vh; overflow: auto; }
 }
 .highlight-button.is-on { color: #92400e; background: #fef3c7; border-color: #fcd34d; }
 .react-flow__minimap-node.is-highlighted { stroke: #f59e0b !important; stroke-width: 14px !important; }
+
+/* "Bring in this deck as…" (pptx-mode.ts) */
+.pptx-mode-dialog { border: 1px solid var(--border); border-radius: 10px; padding: 1.1rem 1.25rem; max-width: 30rem; box-shadow: 0 12px 40px rgb(15 23 42 / 0.25); }
+.pptx-mode-dialog::backdrop { background: rgb(15 23 42 / 0.35); }
+.pptx-mode-dialog h2 { margin: 0 0 0.25rem; font-size: 1.05rem; text-transform: none; letter-spacing: normal; color: inherit; }
+.pptx-mode-dialog form { display: grid; gap: 0.5rem; }
+.pptx-mode-option { display: grid; grid-template-columns: auto 1fr; gap: 0.6rem; align-items: start; padding: 0.55rem 0.65rem; border: 1px solid var(--border); border-radius: 8px; cursor: pointer; }
+.pptx-mode-option:has(input:checked) { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 7%, white); }
+.pptx-mode-option > span { display: grid; gap: 0.1rem; }
+.pptx-mode-option input { margin-top: 0.2rem; }
+.pptx-mode-dialog .button-row { justify-content: flex-end; margin-top: 0.4rem; }

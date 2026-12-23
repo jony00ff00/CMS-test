@@ -98,6 +98,7 @@ test('the preview measures text exactly like the engine (HTML, .docx, JSON and .
 
   for (const name of ['sample.docx', 'sample.json', 'sample.pptx']) {
     await inspector(page).getByLabel('File').setInputFiles(fixture(name));
+    if (name.endsWith('.pptx')) await page.getByRole('dialog', { name: 'Bring in this deck as…' }).getByRole('button', { name: 'Bring in' }).click();
     await expect(node(page, 'documentSource-1')).toContainText(name);
     const { readFileSync } = await import('node:fs');
     const doc = await importSource({ name, data: readFileSync(fixture(name)) });

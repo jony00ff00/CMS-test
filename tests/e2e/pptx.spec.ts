@@ -5,6 +5,12 @@ const fixture = (name: string) => join(import.meta.dirname, '..', 'fixtures', na
 const node = (page: Page, id: string) => page.locator(`.react-flow__node[data-id="${id}"]`);
 const preview = (page: Page) => page.frameLocator('iframe[title="Output preview"]');
 const inspector = (page: Page) => page.getByRole('complementary', { name: 'Inspector' });
+/** Answer “Bring in this deck as…” (default: full slides). */
+async function bringIn(page: Page, as = 'Full slides with layout') {
+  const dialog = page.getByRole('dialog', { name: 'Bring in this deck as…' });
+  await dialog.getByRole('radio', { name: new RegExp(`^${as}`) }).check();
+  await dialog.getByRole('button', { name: 'Bring in' }).click();
+}
 
 test.beforeEach(async ({ page }) => {
   page.on('pageerror', (err) => {
@@ -17,6 +23,7 @@ test('a PowerPoint deck is a document source: one section per slide, ready for s
   await page.getByRole('button', { name: 'HTML example' }).click();
   await node(page, 'documentSource-1').click();
   await inspector(page).getByLabel('File').setInputFiles(fixture('sample.pptx'));
+  await bringIn(page);
   await expect(node(page, 'documentSource-1')).toContainText('sample.pptx · 14 of 15 slides (1 hidden)');
   await expect(preview(page).locator('section.slide')).toHaveCount(14);
   await expect(preview(page).locator('section.slide[data-slide="4"] li li li')).toHaveText('And now PowerPoint');
@@ -33,6 +40,7 @@ test('tables, pictures and charts from a deck show in the preview', async ({ pag
   await page.getByRole('button', { name: 'HTML example' }).click();
   await node(page, 'documentSource-1').click();
   await inspector(page).getByLabel('File').setInputFiles(fixture('sample.pptx'));
+  await bringIn(page);
   await expect(inspector(page)).toContainText('a chart is shown as a table of its data');
   const slide = (n: number) => preview(page).locator(`section.slide[data-slide="${n}"]`);
   await expect(slide(13).locator('td[colspan="3"]')).toHaveText('Everything else');
@@ -50,6 +58,7 @@ test('choose slides, notes and hidden slides in the Document Source', async ({ p
   await page.getByRole('button', { name: 'HTML example' }).click();
   await node(page, 'documentSource-1').click();
   await inspector(page).getByLabel('File').setInputFiles(fixture('sample.pptx'));
+  await bringIn(page);
   const list = inspector(page).getByRole('list', { name: 'Slides in the deck' });
   await expect(list.getByRole('listitem')).toHaveCount(15);
   const tick = (n: number) => list.getByRole('listitem').nth(n - 1).getByRole('checkbox');
@@ -90,6 +99,7 @@ test('a Selector picks slides by number or title, and their titles, content or n
   await page.getByRole('button', { name: 'HTML example' }).click();
   await node(page, 'documentSource-1').click();
   await inspector(page).getByLabel('File').setInputFiles(fixture('sample.pptx'));
+  await bringIn(page);
   await expect(node(page, 'documentSource-1')).toContainText('sample.pptx');
 
   await node(page, 'selector-2').click();
@@ -120,6 +130,7 @@ test('export as a slide deck: one slide at a time, keys to move, N for notes, #3
   await page.getByRole('button', { name: 'HTML example' }).click();
   await node(page, 'documentSource-1').click();
   await inspector(page).getByLabel('File').setInputFiles(fixture('sample.pptx'));
+  await bringIn(page);
   await node(page, 'output-4').click();
   await inspector(page).getByLabel('Export as').selectOption('slides');
   await expect(node(page, 'output-4')).toContainText('Slide deck · 14 slides');
@@ -181,6 +192,7 @@ test('the preview of a deck shows the slide in view and moves to the next slide 
   await page.getByRole('button', { name: 'HTML example' }).click();
   await node(page, 'documentSource-1').click();
   await inspector(page).getByLabel('File').setInputFiles(fixture('sample.pptx'));
+  await bringIn(page);
   await expect(preview(page).locator('section.slide')).toHaveCount(14);
 
   const nav = page.getByRole('region', { name: 'Preview' }).getByRole('navigation', { name: 'Slides' });
@@ -257,4 +269,78 @@ test('the preview of a deck shows the slide in view and moves to the next slide 
   await node(page, 'documentSource-1').click();
   await inspector(page).getByLabel('File').setInputFiles(fixture('sample.html'));
   await expect(nav).toHaveCount(0);
+});
+
+test('a deck can be brought in as full slides, text only, or text and pictures, and changed later', async ({ page }) => {
+  await page.getByRole('button', { name: 'HTML example' }).click();
+  await node(page, 'documentSource-1').click();
+  // Cancelling keeps the file there was.
+  await inspector(page).getByLabel('File').setInputFiles(fixture('sample.pptx'));
+  await page.getByRole('dialog', { name: 'Bring in this deck as…' }).getByRole('button', { name: 'Cancel' }).click();
+  await expect(node(page, 'documentSource-1')).toContainText('example.html');
+
+  await inspector(page).getByLabel('File').setInputFiles(fixture('sample.pptx'));
+  await page.screenshot({ path: 'test-results/pptx-bring-in-dialog.png' });
+  await bringIn(page, 'Text only');
+  await expect(preview(page).locator('section.slide')).toHaveCount(14);
+  await expect(preview(page).locator('li, table, img')).toHaveCount(0);
+  await expect(preview(page).locator('section.slide[data-slide="13"]')).toContainText('Source · File · Document');
+  const slides = inspector(page).getByRole('group', { name: 'Slides' });
+  await expect(slides.getByLabel('Bring in')).toHaveValue('text');
+
+  // No slide breaks: one run of paragraphs.
+  await slides.getByLabel('Keep slide breaks').uncheck();
+  await expect(preview(page).locator('section')).toHaveCount(0);
+  await expect(preview(page).locator('p').first()).toHaveText('Field Guide to Node Gardens');
+
+  await slides.getByLabel('Bring in').selectOption('textImages');
+  await expect(preview(page).locator('img[alt="Logo"]')).toHaveCount(1);
+  await slides.getByLabel('Bring in').selectOption('slides');
+  await expect(preview(page).locator('section.slide[data-slide="4"] li li li')).toHaveText('And now PowerPoint');
+  // The dialog's last answer is the next deck's default.
+  await inspector(page).getByLabel('File').setInputFiles(fixture('sample.pptx'));
+  await expect(page.getByRole('dialog', { name: 'Bring in this deck as…' }).getByRole('radio', { name: /^Text only/ })).toBeChecked();
+});
+
+test('an Output writes the flow’s changes back into the deck as a .pptx', async ({ page }) => {
+  await page.getByRole('button', { name: 'HTML example' }).click();
+  await node(page, 'documentSource-1').click();
+  await inspector(page).getByLabel('File').setInputFiles(fixture('sample.pptx'));
+  await bringIn(page);
+  await expect(node(page, 'documentSource-1')).toContainText('sample.pptx');
+  // The example's Selector picks h2: make it pick one list item, and the Snippet replace it with new text.
+  await node(page, 'selector-2').click();
+  await inspector(page).getByLabel('CSS selector').fill('section.slide[data-slide="3"] li:first-child');
+  await node(page, 'output-4').click();
+  await inspector(page).getByLabel('Export as').selectOption('pptx');
+  await expect(node(page, 'output-4')).toContainText('PowerPoint · 15 slides');
+  await expect(inspector(page).getByRole('status', { name: 'Deck changes' })).toContainText('15 slides.');
+  await inspector(page).screenshot({ path: 'test-results/pptx-export-inspector.png' });
+
+  const [download] = await Promise.all([page.waitForEvent('download'), inspector(page).getByRole('button', { name: 'Download PowerPoint' }).click()]);
+  expect(download.suggestedFilename()).toBe('sample.edited.pptx');
+  const { readFileSync } = await import('node:fs');
+  const { importPptx, buildTextIndex } = await import('../../src/engine');
+  const deck = await importPptx(new Uint8Array(readFileSync((await download.path())!)));
+  expect(deck.meta.pptx!.slideCount).toBe(15);
+  // The Callout snippet wrapped the item: its text is in the deck, the other slides as they were.
+  expect(buildTextIndex(deck.tree).text).toContain('The basic plan costs nothing');
+  expect(deck.meta.pptx!.slides.map((s) => s.title)).toContain('Our logo');
+});
+
+test('the Simple view asks how to bring in a deck and saves a page as the deck', async ({ page }) => {
+  await page.getByRole('group', { name: 'Editor' }).getByRole('button', { name: 'Simple' }).click();
+  await page.getByLabel('Document', { exact: true }).setInputFiles(fixture('sample.pptx'));
+  await bringIn(page, 'Text and pictures');
+  const card = page.getByRole('listitem', { name: /sample\.pptx/ });
+  await expect(card.getByLabel('Bring in')).toHaveValue('textImages');
+  const saveAs = page.getByLabel('Save as');
+  await expect(saveAs.locator('option[value="pptx"]')).toHaveAttribute('disabled', '');
+  await card.getByLabel('Bring in').selectOption('slides');
+  await expect(saveAs.locator('option[value="pptx"]')).not.toHaveAttribute('disabled');
+  await saveAs.selectOption('pptx');
+  await expect(page.locator('.page-file')).toContainText('sample.edited.pptx');
+  const [download] = await Promise.all([page.waitForEvent('download'), page.locator('.page-bar').getByRole('button', { name: 'Download', exact: true }).click()]);
+  expect(download.suggestedFilename()).toBe('sample.edited.pptx');
+  await page.screenshot({ path: 'test-results/pptx-simple-view.png' });
 });

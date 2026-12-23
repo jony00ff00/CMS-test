@@ -6,7 +6,7 @@ import { createStore } from 'zustand/vanilla';
 import {
   connect as connectEdge, GraphEvaluator, nodeRegistry, storeFile, type Anchor, type CanvasNote, type EdgeCandidate, type Graph,
   type GraphNode, type NodeResult as Result, outputVariant, variantConfig, variantDifference, variantsFor, withVariantSettings, type ObjectNodeConfig, type NodeRegistry, type NodeResult, type SelectorConfig, type StoredFile, addVersion, carryParams,
-  cleanClassName, cleanClassNames, customSnippet, latestVersion, moveEdge, removeSnippet, snippetIdFor, type Snippet, type SnippetLibrary, type SnippetNodeConfig,
+  cleanClassName, cleanClassNames, customSnippet, latestVersion, moveEdge, removeSnippet, snippetIdFor, type Snippet, type SnippetLibrary, type SnippetNodeConfig, type DocumentSourceConfig, type PptxContentMode,
 } from '../engine';
 import { sampleHtml, sampleJson } from '../samples';
 import { seedLibrary } from '../snippets/seed';
@@ -159,7 +159,8 @@ export interface EditorState {
   addSnippetNode(id: string, position?: { x: number; y: number }): string;
   addFile(name: string, data: StoredFile['data']): StoredFile;
   /** Add a file and use it in a Document Source node. */
-  chooseFile(nodeId: string, name: string, data: StoredFile['data']): void;
+  /** `pptx`: for a deck, how to bring it in (the answer to “Bring in this deck as…”). */
+  chooseFile(nodeId: string, name: string, data: StoredFile['data'], pptx?: { content?: PptxContentMode }): void;
   /** Load an example graph; "two": a section of a second document copied into the first. */
   loadExample(kind: 'html' | 'json'): void;
   /** Open an example project file (like `importProject`, but quiet unless parts of it were left out); selects its Output. */
@@ -741,11 +742,19 @@ export function createEditorStore(options: EditorOptions = {}) {
       return file;
     },
 
-    chooseFile(nodeId, name, data) {
+    chooseFile(nodeId, name, data, pptx) {
       batch(() => {
         const file = get().addFile(name, data);
         // A new file means a new JSON structure, so an old JSON mapping no longer applies.
-        get().updateConfig<Record<string, unknown>>(nodeId, (c) => ({ ...c, fileId: file.id, json: undefined }));
+        get().updateConfig<DocumentSourceConfig>(nodeId, (c) => {
+          const next: DocumentSourceConfig = { ...c, fileId: file.id, json: undefined };
+          if (pptx) {
+            const { content: _old, ...rest } = c.pptx ?? {};
+            const options = pptx.content ? { ...rest, content: pptx.content } : rest;
+            next.pptx = Object.keys(options).length ? options : undefined;
+          }
+          return next;
+        });
       });
     },
 

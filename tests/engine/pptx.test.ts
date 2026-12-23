@@ -6,6 +6,9 @@ import {
 import { PNG_BASE64, SAMPLE_DECK } from '../../src/samples';
 import { fixture } from './helpers';
 
+/** The HTML without the deck keys (`data-pptx`, `data-pptx-shape`), which have tests of their own. */
+const bare = (...args: Parameters<typeof serialize>) => serialize(...args).replace(/ data-pptx(?:-shape)?="[^"]*"/g, '');
+
 const sample = () => new Uint8Array(fixture('sample.pptx'));
 
 // ---------------------------------------------------------------------------------------------
@@ -78,7 +81,7 @@ describe('importing the sample deck', () => {
 
   it('brings tables (with merged cells), linked pictures and charts', async () => {
     const doc = await importPptx(sample());
-    const html = serialize(doc);
+    const html = bare(doc);
     expect(html).toContain('<tr><td><strong>Node</strong></td><td><strong>Input</strong></td><td><strong>Output</strong></td></tr>');
     expect(html).toContain('<tr><td colspan="3">Everything else</td></tr>');
     const [id] = Object.keys(doc.assets);
@@ -89,11 +92,11 @@ describe('importing the sample deck', () => {
       '<figure class="slide-chart"><table><thead><tr><th></th><th>Gardens</th></tr></thead><tbody><tr><th>2024</th><td>3</td></tr><tr><th>2025</th><td>7</td></tr><tr><th>2026</th><td>12</td></tr></tbody></table><figcaption>Growth</figcaption></figure>',
     );
     // The picture works in the exported page.
-    expect(serialize(doc, { fullDocument: true, inlineAssets: true })).toContain(`src="data:image/png;base64,${PNG_BASE64}"`);
+    expect(bare(doc, { fullDocument: true, inlineAssets: true })).toContain(`src="data:image/png;base64,${PNG_BASE64}"`);
   });
 
   it('turns titles into headings, bullets into nested lists and numbered bullets into <ol>', async () => {
-    const html = serialize(await importPptx(sample()));
+    const html = bare(await importPptx(sample()));
     expect(html).toContain('<h2>Getting started</h2><ul><li>Plant a source node first</li><li>Then connect a selector to it</li></ul>');
     expect(html).toContain('<ul><li>Sources<ul><li>HTML, Word and JSON<ul><li>And now PowerPoint</li></ul></li></ul></li><li>Selectors</li></ul>');
     expect(html).toContain('<ol><li>Upload a document</li><li>Select some text</li><li>Apply a snippet</li></ol>');
@@ -101,14 +104,14 @@ describe('importing the sample deck', () => {
   });
 
   it('adds speaker notes, or leaves them out', async () => {
-    const withNotes = serialize(await importPptx(sample()));
+    const withNotes = bare(await importPptx(sample()));
     expect(withNotes).toContain('<aside class="speaker-notes"><p>Talk about pricing.</p></aside>');
-    expect(serialize(await importPptx(sample(), { includeNotes: false }))).not.toContain('speaker-notes');
+    expect(bare(await importPptx(sample(), { includeNotes: false }))).not.toContain('speaker-notes');
   });
 
   it('includes hidden slides and picks slide ranges on request', async () => {
     const hidden = await importPptx(sample(), { includeHidden: true });
-    expect(serialize(hidden)).toContain('<section class="slide" data-slide="6" data-layout');
+    expect(bare(hidden)).toContain('<section class="slide" data-slide="6" data-layout');
     const some = await importPptx(sample(), { slides: '2-3, 12, 6' });
     expect(some.meta.pptx?.slides.filter((s) => s.included).map((s) => s.number)).toEqual([2, 3, 12]); // 6 is hidden
   });
@@ -120,7 +123,7 @@ describe('importing the sample deck', () => {
 
   it('comes in through importSource and the Document Source node', async () => {
     const viaSource = await importSource({ name: 'deck.pptx', data: sample() }, { pptx: { includeNotes: false } });
-    expect(serialize(viaSource)).not.toContain('speaker-notes');
+    expect(bare(viaSource)).not.toContain('speaker-notes');
     await expect(importSource({ name: 'deck.pptx', data: 'text' })).rejects.toThrow(/binary/);
 
     const file = storeFile('deck.pptx', sample(), 'deck');
@@ -168,7 +171,7 @@ describe('importing hand-made decks', () => {
           sp({ idx: '11', paras: para('Footer text') }),
       },
     ]);
-    const html = serialize(await importPptx(deck));
+    const html = bare(await importPptx(deck));
     expect(html).toContain('<h1>Welcome</h1><p class="subtitle">Subtitle here</p>');
     // idx 0 is the layout's title: it comes first although it is listed second.
     expect(html).toContain('<h2>From the layout</h2><ul><li>Inherited bullet</li><li>Plain</li></ul>');
@@ -201,7 +204,7 @@ describe('importing hand-made decks', () => {
         }),
       },
     ]);
-    const html = serialize(await importPptx(deck));
+    const html = bare(await importPptx(deck));
     expect(html).toContain('<strong><em>Both</em></strong><u> under</u><br><a href="https://example.com/a?x=1&#x26;y=2">web</a> bad<sup>2</sup> &#x3C;tag>');
   });
 
@@ -220,13 +223,13 @@ describe('importing hand-made decks', () => {
         }),
       },
     ]);
-    const html = serialize(await importPptx(deck));
+    const html = bare(await importPptx(deck));
     expect(html).toContain('<p>Intro</p><ul><li>a<ol><li>one</li><li>two</li></ol></li><li>b</li></ul><p>Outro</p>');
   });
 
   it('adds notes from the notes body only', async () => {
     const deck = await makeDeck([{ file: 'slide1.xml', shapes: sp({ ph: 'title', paras: para('T') }), notes: 'Say hello' }]);
-    expect(serialize(await importPptx(deck))).toContain('<h2>T</h2><aside class="speaker-notes"><p>Say hello</p></aside>');
+    expect(bare(await importPptx(deck))).toContain('<h2>T</h2><aside class="speaker-notes"><p>Say hello</p></aside>');
   });
 
   it('reads table headers, row spans and lists in cells', async () => {
@@ -242,7 +245,7 @@ describe('importing hand-made decks', () => {
           '</a:tbl></a:graphicData></a:graphic></p:graphicFrame>',
       },
     ]);
-    expect(serialize(await importPptx(deck))).toContain(
+    expect(bare(await importPptx(deck))).toContain(
       '<table><thead><tr><th>Name</th><th colspan="2">Notes</th></tr></thead><tbody>' +
         '<tr><td rowspan="2">Tall</td><td><p>a</p><p>b</p></td><td><ul><li>x</li></ul></td></tr><tr><td>c</td><td>d</td></tr></tbody></table>',
     );
@@ -268,7 +271,7 @@ describe('importing hand-made decks', () => {
     const rels = await zip.file('ppt/slides/_rels/slide1.xml.rels')!.async('string');
     zip.file('ppt/slides/_rels/slide1.xml.rels', rels.replace('</Relationships>', `<Relationship Id="rD" Type="${REL}/diagramData" Target="../diagrams/data1.xml"/></Relationships>`));
     const doc = await importPptx(await zip.generateAsync({ type: 'uint8array' }));
-    expect(serialize(doc)).toContain('<div class="slide-smartart"><ul><li>First<ul><li>Child</li></ul></li><li>Second</li></ul></div>');
+    expect(bare(doc)).toContain('<div class="slide-smartart"><ul><li>First<ul><li>Child</li></ul></li><li>Second</li></ul></div>');
     expect(doc.meta.warnings).toEqual(['Slide 1: SmartArt is shown as a list of its text']);
   });
 
@@ -316,7 +319,7 @@ describe('importing hand-made decks', () => {
     zip.file('ppt/media/dot.png', Uint8Array.from(atob(PNG_BASE64), (c) => c.charCodeAt(0)));
     const doc = await importPptx(await zip.generateAsync({ type: 'uint8array' }));
     expect(Object.keys(doc.assets)).toHaveLength(1);
-    const html = serialize(doc);
+    const html = bare(doc);
     const img = '<figure class="slide-picture"><img src="asset:' + Object.keys(doc.assets)[0] + '" alt="Dot" width="10"></figure>';
     expect(html).toBe(`<section class="slide" data-slide="1" data-layout="Title and Content"><h2>Title</h2>${img}<p>Text box first</p>${img}</section>`);
   });
@@ -337,7 +340,7 @@ describe('slide styles', () => {
     const plainDoc = await importPptx(sample(), { slideStyles: false });
     expect(styled.meta.styles).toContain(SLIDE_CSS);
     expect(plainDoc.meta.styles).not.toContain(SLIDE_CSS);
-    expect(serialize(styled, { fullDocument: true })).toContain('section.slide::before{content:"Slide " attr(data-slide)');
+    expect(bare(styled, { fullDocument: true })).toContain('section.slide::before{content:"Slide " attr(data-slide)');
     expect(buildTextIndex(styled.tree).text).toBe(buildTextIndex(plainDoc.tree).text);
   });
 });
@@ -389,7 +392,7 @@ describe('the Slides selector mode', () => {
     const doc = await deck();
     const sel = runSelector(doc, { mode: 'slide', slides: '3', part: 'content' });
     const { document } = await applySnippet(sel, { kind: 'snippet', id: 'box', name: 'Box', version: 1, mode: 'wrap', template: '<div class="box">{{content}}</div>', params: [] });
-    expect(serialize(document)).toContain('<h2>Pricing</h2><div class="box"><ul><li>The basic plan costs nothing</li><li>The pro plan adds snippets</li></ul></div><aside class="speaker-notes">');
+    expect(bare(document)).toContain('<h2>Pricing</h2><div class="box"><ul><li>The basic plan costs nothing</li><li>The pro plan adds snippets</li></ul></div><aside class="speaker-notes">');
   });
 
   it('warns for documents without slides', () => {
@@ -449,5 +452,111 @@ describe('selections on slides', () => {
     const sel = runSelector(reordered, { mode: 'manual', anchors: [anchor] });
     const ix = indexDocument(reordered);
     expect(slideAt(ix, rangeOf(ix, sel.matches[0].match)!.start)?.title).toBe('Alpha');
+  });
+});
+
+describe('what to bring in (L0)', () => {
+  it('text only: plain paragraphs in reading order, a section per slide, no pictures, styles or keys', async () => {
+    const doc = await importPptx(sample(), { content: 'text' });
+    const html = serialize(doc);
+    expect(html).toContain('<section class="slide" data-slide="2"><h2>Getting started</h2><p>Plant a source node first</p><p>Then connect a selector to it</p><aside class="speaker-notes"><p>Talk about getting started.</p></aside></section>');
+    // Nested lists, tables and links become plain lines; charts their title; pictures go.
+    expect(html).toContain('<p>Sources</p><p>HTML, Word and JSON</p><p>And now PowerPoint</p><p>Selectors</p>');
+    expect(html).toContain('<p>Node · Input · Output</p><p>Source · File · Document</p>');
+    expect(html).toContain('<p>More: Read the docs</p>');
+    expect(html).toContain('<h2>Growth</h2><p>Growth</p>');
+    expect(html).not.toMatch(/<img|<table|<ul|<strong|<a |data-pptx|data-layout/);
+    expect(doc.meta.styles).not.toContain(SLIDE_CSS);
+    expect(doc.assets).toEqual({});
+    expect(doc.meta.pptx).toMatchObject({ mode: 'text', slideCount: 15 });
+    // The slides are still slides: the Slides selector works.
+    expect(runSelector(doc, { mode: 'slide', slides: '2-3', part: 'title' }).matches).toHaveLength(2);
+  });
+
+  it('text and pictures: the same, with each picture as a plain image', async () => {
+    const doc = await importPptx(sample(), { content: 'textImages' });
+    const html = serialize(doc);
+    expect(html).toMatch(/<h2>Our logo<\/h2><img src="asset:pptx-[^"]+" alt="Logo" width="192"><\/section>/);
+    expect(Object.keys(doc.assets)).toHaveLength(1);
+    expect(html).not.toContain('<figure');
+  });
+
+  it('without slide breaks: one run of paragraphs, titles as paragraphs', async () => {
+    const doc = await importPptx(sample(), { content: 'text', slideBreaks: false });
+    const html = serialize(doc);
+    expect(html).not.toContain('<section');
+    expect(html).not.toContain('<h2');
+    expect(html.startsWith('<p>Field Guide to Node Gardens</p><p>A short tour in slides</p><p>Getting started</p>')).toBe(true);
+  });
+
+  it('reads the same text in every mode', async () => {
+    const lines = async (content?: 'text' | 'textImages') =>
+      buildTextIndex((await importPptx(sample(), { content, includeNotes: false })).tree).text.split('\n').filter(Boolean);
+    const full = await lines();
+    // Full slides keep table cells and chart data as their own lines; the text modes join a row's cells.
+    const text = await lines('text');
+    // Every other line comes in the same order as in full slides.
+    let at = 0;
+    for (const line of text.filter((l) => !l.includes(' · '))) {
+      at = full.indexOf(line, at);
+      expect(at, line).toBeGreaterThanOrEqual(0);
+      at++;
+    }
+    expect(text).toContain('Source · File · Document');
+    expect(await lines('textImages')).toEqual(text);
+  });
+
+  it('comes through the Document Source node', async () => {
+    const files = { f: storeFile('deck.pptx', sample(), 'f') };
+    const graph = { nodes: [{ id: 'src', type: 'documentSource', config: { fileId: 'f', pptx: { content: 'text' as const, slideBreaks: false } } }], edges: [] };
+    const result = await new GraphEvaluator(nodeRegistry).evaluate(graph, { files });
+    expect(bare(result.results.src.outputs.document as never)).not.toContain('<section');
+  });
+});
+
+describe('the layout model (L1)', () => {
+  it('records the slide size, each shape’s place and size, and the deck it came from', async () => {
+    const doc = await importPptx(sample(), { fileName: 'sample.pptx' });
+    const meta = doc.meta.pptx!;
+    expect(meta.slideSize!.cx).toBeGreaterThan(meta.slideSize!.cy);
+    expect(meta).toMatchObject({ mode: 'slides', includeNotes: true, source: { name: 'sample.pptx' } });
+    expect(meta.source!.hash).toBe(storeFile('sample.pptx', sample()).hash);
+    const two = meta.slides[1];
+    expect(two.shapes!.map((s) => [s.key, s.kind])).toEqual([['2/2', 'title'], ['2/3', 'body']]);
+    for (const s of two.shapes!) expect(s.cx > 0 && s.cy > 0 && s.x >= 0 && s.y >= 0).toBe(true);
+    expect(two.keys).toEqual(['2/2/0', '2/3/0', '2/3/1', '2/n3/0']);
+    expect(meta.slides[13].shapes!.map((s) => s.kind)).toEqual(['title', 'picture']);
+    expect(meta.slides[12].shapes![1]).toMatchObject({ kind: 'table' });
+    // Hidden slides that were not brought in are listed with their shapes, but have no keys.
+    expect(meta.slides[5]).toMatchObject({ included: false });
+    expect(meta.slides[5].keys).toBeUndefined();
+  });
+
+  it('marks every paragraph and block with where it is in the deck', async () => {
+    const html = serialize(await importPptx(sample()));
+    expect(html).toContain('<h2 data-pptx="2/2/0">Getting started</h2><ul><li data-pptx="2/3/0">');
+    expect(html).toContain('<aside class="speaker-notes"><p data-pptx="2/n3/0">');
+    expect(html).toContain('<table data-pptx-shape="13/14"><tbody><tr><td data-pptx="13/14/0,0/0">');
+    expect(html).toContain('<figure data-pptx-shape="14/3" class="slide-picture">');
+    // The keys are not text: the text index is the same as without them.
+    const doc = await importPptx(sample());
+    expect(buildTextIndex(doc.tree).text).toBe(buildTextIndex(parseHtml(bare(doc)).tree).text);
+  });
+
+  it('puts shapes in groups at their place on the slide, and keeps rotation and placeholder details', async () => {
+    const shape = (id: number, x: number, y: number, text: string, extra = '') =>
+      `<p:sp><p:nvSpPr><p:cNvPr id="${id}" name="Box ${id}"/><p:cNvSpPr/><p:nvPr>${extra}</p:nvPr></p:nvSpPr><p:spPr><a:xfrm rot="5400000"><a:off x="${x}" y="${y}"/><a:ext cx="200" cy="100"/></a:xfrm></p:spPr><p:txBody><a:bodyPr/>${para(text)}</p:txBody></p:sp>`;
+    const deck = await makeDeck([
+      {
+        file: 'slide1.xml',
+        shapes:
+          shape(2, 10, 20, 'Title', '<p:ph type="title"/>') +
+          // A group at (1000, 2000), drawn at twice the size of its own coordinates.
+          `<p:grpSp><p:nvGrpSpPr><p:cNvPr id="5" name="G"/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr><p:grpSpPr><a:xfrm><a:off x="1000" y="2000"/><a:ext cx="400" cy="200"/><a:chOff x="100" y="100"/><a:chExt cx="200" cy="100"/></a:xfrm></p:grpSpPr>${shape(6, 150, 120, 'In a group')}</p:grpSp>`,
+      },
+    ]);
+    const shapes = (await importPptx(deck)).meta.pptx!.slides[0].shapes!;
+    expect(shapes[0]).toMatchObject({ key: '1/2', kind: 'title', name: 'Box 2', placeholder: { type: 'title' }, x: 10, y: 20, cx: 200, cy: 100, rot: 90 });
+    expect(shapes[1]).toMatchObject({ key: '1/6', kind: 'text', x: 1100, y: 2040, cx: 400, cy: 200 });
   });
 });

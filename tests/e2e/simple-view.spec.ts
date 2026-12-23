@@ -177,6 +177,7 @@ test('starting from one document', async ({ page }) => {
 test('a deck’s page preview shows the slide in view and moves to the next slide or a typed number', async ({ page }) => {
   await page.getByRole('group', { name: 'Editor' }).getByRole('button', { name: 'Simple' }).click();
   await page.getByLabel('Document', { exact: true }).setInputFiles('tests/fixtures/sample.pptx');
+  await page.getByRole('dialog', { name: 'Bring in this deck as…' }).getByRole('button', { name: 'Bring in' }).click();
   await expect(pagePreview(page).locator('section.slide')).toHaveCount(14);
 
   const nav = page.locator('.page-preview').getByRole('navigation', { name: 'Slides' });

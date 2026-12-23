@@ -4,7 +4,9 @@ import {
   type DocumentSourceConfig, type PptxSlideInfo,
   type GraphNode, type JsonFieldFormat, type JsonFieldMapping, type JsonMapping, type StoredFile,
 } from '../../engine';
+import { PPTX_CONTENT_MODES } from '../../engine';
 import { sampleHtml, sampleJson } from '../../samples';
+import { pptxSettingsFor } from '../pptx-mode';
 import { editorStore, useEditor } from '../../store/editor-store';
 import { CheckboxField, SelectField, TextAreaField, TextField } from './fields';
 
@@ -30,7 +32,10 @@ export function SourceEditor({ node }: { node: GraphNode }) {
       return;
     }
     const data = format === 'docx' || format === 'pptx' ? new Uint8Array(await chosen.arrayBuffer()) : await chosen.text();
-    editorStore.getState().chooseFile(node.id, chosen.name, data);
+    // A deck: ask how to bring it in (cancel: nothing changes).
+    const pptx = format === 'pptx' ? await pptxSettingsFor(chosen.name, e.target.ownerDocument) : undefined;
+    if (format === 'pptx' && !pptx) return;
+    editorStore.getState().chooseFile(node.id, chosen.name, data, pptx);
   };
 
   const format = file && detectFormat(file.name);
@@ -270,17 +275,35 @@ function SlideOptions({ nodeId, options, onChange }: { nodeId: string; options: 
     // Every slide ticked: no range at all, so slides added to the deck later come in too.
     set({ slides: next.length === available.length ? undefined : formatSlideRange(next.length ? next : [slide.number]) });
   };
+  const content = options.content ?? 'slides';
   return (
     <fieldset className="params slide-options">
       <legend>Slides</legend>
+      <SelectField
+        label="Bring in"
+        value={content}
+        options={PPTX_CONTENT_MODES.map((m) => ({ value: m.value, label: m.label }))}
+        hint={PPTX_CONTENT_MODES.find((m) => m.value === content)?.hint}
+        onChange={(v) => set({ content: v === 'slides' ? undefined : v })}
+      />
+      {content !== 'slides' && (
+        <CheckboxField
+          label="Keep slide breaks"
+          checked={options.slideBreaks ?? true}
+          onChange={(slideBreaks) => set({ slideBreaks: slideBreaks ? undefined : false })}
+          hint="Each slide's text in a section of its own with its title as a heading, so the Slides selector and slide-by-slide updates still work. Off: one run of paragraphs."
+        />
+      )}
       <CheckboxField label="Speaker notes" checked={options.includeNotes ?? true} onChange={(includeNotes) => set({ includeNotes })} hint="At the end of each slide, in a notes box." />
       <CheckboxField label="Include hidden slides" checked={includeHidden} onChange={(v) => set({ includeHidden: v })} />
-      <CheckboxField
-        label="Look like slides"
-        checked={options.slideStyles ?? true}
-        onChange={(slideStyles) => set({ slideStyles })}
-        hint="Each slide as a card with its number, in the preview and the exported page. Off: plain sections."
-      />
+      {content === 'slides' && (
+        <CheckboxField
+          label="Look like slides"
+          checked={options.slideStyles ?? true}
+          onChange={(slideStyles) => set({ slideStyles })}
+          hint="Each slide as a card with its number, in the preview and the exported page. Off: plain sections."
+        />
+      )}
       <TextField
         label="Which slides"
         value={options.slides ?? ''}

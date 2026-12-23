@@ -21,7 +21,7 @@ export function PagesStep({ summary }: { summary: ProjectSummary }) {
   const save = (p: SimplePage) => {
     const c = pageContent(results[p.outputId], p.format);
     if (!p.downloadable || !c) return;
-    download(p.fileName, c.content, c.type);
+    download(p.fileName, typeof c.content === 'string' ? c.content : new Blob([c.content as BlobPart], { type: c.type }), c.type);
   };
 
   const saveAll = async () => {
@@ -36,7 +36,7 @@ export function PagesStep({ summary }: { summary: ProjectSummary }) {
         if (c) zip.file(p.fileName, c.content);
       }
       const blob = await zip.generateAsync({ type: 'blob' });
-      const base = commonName(ready.map((p) => p.fileName.replace(/(\.slides|\.edited)?\.(html|json)$/, ''))) || 'pages';
+      const base = commonName(ready.map((p) => p.fileName.replace(/(\.slides|\.edited)?\.(html|json|pptx)$/, ''))) || 'pages';
       download(`${base}-pages.zip`, blob, 'application/zip');
       const left = summary.pages.length - ready.length;
       if (left) editorStore.getState().notify('info', `${left} ${left === 1 ? 'page was' : 'pages were'} left out of the zip: ${summary.pages.filter((p) => !p.downloadable).map((p) => `${p.name} (${p.reason})`).join(', ')}.`);
@@ -79,7 +79,7 @@ export function PagesStep({ summary }: { summary: ProjectSummary }) {
           <div className="page-bar">
             <div className="page-file">
               <strong>{page.fileName}</strong>
-              <span className="muted small">{{ html: 'Web page', slides: 'Slide show (web page)', json: 'JSON file' }[page.format]}</span>
+              <span className="muted small">{{ html: 'Web page', slides: 'Slide show (web page)', json: 'JSON file', pptx: 'PowerPoint deck (.pptx)' }[page.format]}</span>
             </div>
             <button type="button" className="primary" disabled={!page.downloadable} onClick={() => save(page)} title={page.reason}>
               Download
@@ -126,6 +126,7 @@ export function PagesStep({ summary }: { summary: ProjectSummary }) {
               />
               Don’t download while there are problems
             </label>
+            <DeckFormat page={page} />
             {summary.pages.length > 1 && (
               <button
                 type="button"
@@ -296,5 +297,30 @@ function PagePreview({ page }: { page: SimplePage }) {
         </div>
       )}
     </div>
+  );
+}
+
+/** For a page made from a deck brought in as full slides: save it as a web page, a slide show, or the deck itself. */
+function DeckFormat({ page }: { page: SimplePage }) {
+  const deck = useEditor((s) => {
+    const doc = s.baseResults[page.outputId]?.outputs.document as CmsDocument | undefined;
+    return doc?.meta.pptx ? (doc.meta.pptx.mode ?? 'slides') : undefined;
+  });
+  if (!deck && page.format !== 'pptx') return null;
+  return (
+    <label className="slides-field">
+      Save as
+      <select
+        aria-label="Save as"
+        value={page.format}
+        onChange={(e) => editorStore.getState().applyGraph(setPageOptions(editorStore.getState().graph, page.outputId, { format: e.target.value as OutputConfig['format'] }))}
+      >
+        <option value="html">Web page</option>
+        <option value="slides">Slide show (web page)</option>
+        <option value="pptx" disabled={deck !== 'slides'}>
+          PowerPoint deck (.pptx){deck !== 'slides' ? ': needs full slides' : ''}
+        </option>
+      </select>
+    </label>
   );
 }

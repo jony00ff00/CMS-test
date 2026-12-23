@@ -47,7 +47,29 @@ Snippet nodes wrap or add to those parts, and Output previews or exports the res
   Picture / table placeholders rank with the other placeholders in reading order. `slideStyles` (default true) adds
   `SLIDE_CSS` to `meta.styles` (cards, "Slide N" / "Notes" labels from `::before`, so the text index is unchanged);
   `formatSlideRange` writes [1,2,3,5] as "1-3, 5". .ppt / password-protected files
-  (OLE header) get a plain error.
+  (OLE header) get a plain error. Bring-in modes (L0, `content`, `PPTX_CONTENT_MODES`): `slides` (default, full slides
+  with layout), `text` (plain paragraphs: bullets as paragraphs, a table row as one line with " · ", chart title,
+  SmartArt lines; no styles, keys or assets) and `textImages` (the same plus each picture as a plain `<img>`), by
+  `flattenSlides` on the full tree, so the reading order is the same; `slideBreaks` (default true) keeps a plain
+  `section.slide[data-slide]` per slide with its title as `<h2>` (off: one run, titles as `<p>`). Layout model (L1):
+  every paragraph element has `data-pptx` = "<slide>/<shape id>[/<row>,<cell>]/<paragraph>" (notes "<slide>/n<id>/…";
+  a title lists one key per line); pictures, tables, charts and SmartArt have `data-pptx-shape` = "<slide>/<id>";
+  `meta.pptx` adds `slideSize`, `mode`, `includeNotes`, `source` { name, hash } and per slide `shapes`
+  (`PptxShapeInfo`: key, kind, name, placeholder, x / y / cx / cy in EMU on the slide (group transforms applied), rot)
+  and `keys` (every paragraph key brought in). Keys are attributes, so the text index is unchanged; tests compare
+  HTML without them (`bare` in `pptx.test.ts`).
+- `pptx-export.ts` (L2): `exportPptx(doc, originalBytes)` writes a full-slides document back into its deck (JSZip +
+  xmldom, on demand): per slide on the page (`section.slide[data-slide]`), paragraphs by key: changed text / formatting
+  → `writeParagraph` (same runs and looks → only the text changes; else new runs cloned from an old run with the same
+  formatting; b / i / u / strike / baseline and http(s) / mailto links as `hlinkClick` + a relationship); keys brought
+  in (`meta.pptx.slides[].keys`) but gone → removed (a text box left empty is removed, a placeholder emptied); a key
+  seen again or text without a key → a copy of the last paragraph written (its level and bullet), after it; a block
+  gone → its shape removed; a slide gone → removed with its notes page, rels, content type and section entry; a slide
+  twice → a copied part (without notes); slides not brought in keep their place, the others follow the page's order.
+  Empty paragraphs never on the page stay. `pptxExportBlocker(doc)`, `withoutDeckKeys(doc)` (Outputs strip the keys
+  from pages), `PPTX_MIME`. Output `format: 'pptx'` finds the deck by `meta.pptx.source.hash` in `ctx.files`, outputs
+  `pptx` (Uint8Array) + `html`, info changed / added / removed / slides / slidesRemoved / slidesCopied. Tests
+  `tests/engine/pptx-export.test.ts` (checked by hand with python-pptx and LibreOffice).
 - `slide-deck.ts`: `toSlideDeck(doc)` for Output format `slides`: keeps `section.slide`s (warns about top-level content
   outside them), or splits other documents at top-level h1 / h2 (also a block that starts with one, e.g. a callout
   around it); adds `DECK_VIEWER` as a snippet asset (CSS + JS). The viewer only styles once its script ran
@@ -418,7 +440,15 @@ Snippet nodes wrap or add to those parts, and Output previews or exports the res
   preview, not in the download): ‹ / ›, the slide number box (Enter goes, Escape restores, ↑ / ↓ step; a number not in
   the document: "No slide 6: 1-5, 7-15"), "of N", or "(k of N)" when the numbering has gaps (hidden or left-out
   slides). e2e in `pptx.spec.ts` and `simple-view.spec.ts`.
-- Document Source with a .pptx: a "Slides" fieldset (`SlideOptions` in `SourceEditor.tsx`): notes, include hidden,
+- Choosing a .pptx (Document Source, Simple view Add / Replace / Start from one document; not the three-file update
+  start) asks "Bring in this deck as…" (`askPptxMode` / `pptxSettingsFor` in `src/ui/pptx-mode.ts`, a plain-DOM
+  `<dialog>` in the input's own document, so it works in the Simple window; the answer is remembered in localStorage
+  `node-cms:pptx-mode`; Cancel changes nothing). Store `chooseFile(…, pptx)`, Simple `setPptxMode`. Output inspector:
+  "PowerPoint deck (.pptx)" (offered for decks), `PptxSummary`, "Download PowerPoint" (`<name>.edited.pptx`); Simple
+  pages from a deck: "Save as" (web page / slide show / .pptx, the last only for full slides); a page is downloadable
+  only once its result holds the chosen format. e2e in `pptx.spec.ts` (`bringIn`).
+- Document Source with a .pptx: a "Slides" fieldset (`SlideOptions` in `SourceEditor.tsx`): Bring in, Keep slide
+  breaks (text modes), notes, include hidden,
   look like slides, "Which slides" text, and a checklist of the deck's slides (from `meta.pptx`) that writes the
   range (all ticked → no range, so new slides come in too; hidden ones are disabled unless included).
 - Selector in point mode selected: the preview shows its input with the marker; a click (the bridge reports `caret`
@@ -609,7 +639,9 @@ Word file; the JSON example button was removed), examples rebuilt on Fill templa
 (a hand-made page updated from two versions of its source: units, diff, locate, apply changed / removed, added text and
 slides copied from the page's own elements, pick a place, Changes view, Simple view flow with "new baseline", example;
 Selectors into its inputs), upright layout (palette on top, inspector and preview in a dock at the bottom; phones
-stacked), Fill template slots and content from connected Selectors, slide navigation in the preview, highlighted nodes. Ideas for later: merge node, subgraphs, evaluation in a Web Worker,
+stacked), Fill template slots and content from connected Selectors, slide navigation in the preview, highlighted nodes, PowerPoint L0–L2 (bring in as full slides / text / text and
+pictures; layout model; .pptx export by writing back into the deck; L3 styles, L4 shapes and backgrounds, L5 layout
+view, L6 new decks from a template, L7 media / charts / SmartArt / merging decks are planned). Ideas for later: merge node, subgraphs, evaluation in a Web Worker,
 dark mode, rich-text JSON formats (ProseMirror, Portable Text).
 
 ## Deployment
