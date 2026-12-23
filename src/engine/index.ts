@@ -5,6 +5,8 @@ export * from './combine';
 export * from './docx';
 export * from './pptx';
 export * from './pptx-export';
+export { chartSvg, readChart, type ChartData } from './pptx-chart';
+export { buildFromTemplate, type TemplateDeckResult } from './pptx-template';
 export * from './slide-deck';
 export * from './json';
 export * from './json-export';
@@ -31,4 +33,4 @@ export * from './nodes';
  * template helper, …). Project files record it, so an older app (e.g. a browser tab opened before an update) warns
  * instead of quietly making a different page.
  */
-export const ENGINE_VERSION = '0.15.0';
+export const ENGINE_VERSION = '0.16.0';

@@ -202,6 +202,7 @@ function summarize(node: GraphNode, result: NodeResult | undefined): string {
     }
     case 'output':
       if (info.format === 'json') return `JSON · ${info.changed} field${info.changed === 1 ? '' : 's'} changed`;
+      if (info.format === 'pptx' && info.template) return `PowerPoint · ${info.slides} slides from ${info.template}`;
       if (info.format === 'pptx') return `PowerPoint · ${info.slides} slides · ${Number(info.changed) + Number(info.added) + Number(info.removed)} edits`;
       if (info.format === 'slides') return `Slide deck · ${info.slides} slide${info.slides === 1 ? '' : 's'}`;
       if (typeof info.bytes !== 'number') return 'Nothing to show yet';

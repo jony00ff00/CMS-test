@@ -41,7 +41,7 @@ test('tables, pictures and charts from a deck show in the preview', async ({ pag
   await node(page, 'documentSource-1').click();
   await inspector(page).getByLabel('File').setInputFiles(fixture('sample.pptx'));
   await bringIn(page);
-  await expect(inspector(page)).toContainText('a chart is shown as a table of its data');
+  await expect(inspector(page)).not.toContainText('a chart is shown as a table of its data');
   const slide = (n: number) => preview(page).locator(`section.slide[data-slide="${n}"]`);
   await expect(slide(13).locator('td[colspan="3"]')).toHaveText('Everything else');
   const img = slide(14).locator('a[href="https://example.com/"] img[alt="Logo"]');
@@ -49,6 +49,7 @@ test('tables, pictures and charts from a deck show in the preview', async ({ pag
   // The picture's data came along (it is a real, loaded image).
   await expect.poll(() => img.evaluate((el) => (el as HTMLImageElement).naturalWidth)).toBe(2);
   await expect(slide(15).locator('figure.slide-chart figcaption')).toHaveText('Growth');
+  await expect(slide(15).locator('figure.slide-chart .slide-chart-drawing')).toHaveAttribute('aria-label', 'Chart: Growth');
   await expect(slide(15).locator('tbody tr')).toHaveCount(3);
   await slide(13).scrollIntoViewIfNeeded();
   await page.screenshot({ path: 'test-results/pptx-table-picture-chart.png' });
@@ -399,4 +400,54 @@ test('the Simple view shows a deck as on the slide', async ({ page }) => {
   await expect(frame.locator('section.pptx-slide')).toHaveCount(4);
   await expect(frame.locator('section.pptx-slide[data-slide="2"] li span')).toHaveCSS('color', 'rgb(192, 57, 43)');
   await page.screenshot({ path: 'test-results/pptx-simple-as-on-slide.png' });
+});
+
+test('an Output makes a new deck from any page and a slide template (L6)', async ({ page }) => {
+  await page.getByRole('button', { name: 'HTML example' }).click();
+  await node(page, 'output-4').click();
+  await inspector(page).getByLabel('Export as').selectOption('pptx');
+  await inspector(page).getByLabel('Slide template').setInputFiles(fixture('template.pptx'));
+  await expect(node(page, 'output-4')).toContainText(/PowerPoint · \d+ slides from template\.pptx/);
+  await expect(inspector(page).locator('.slide-template strong')).toHaveText('template.pptx');
+  await inspector(page).screenshot({ path: 'test-results/pptx-template-inspector.png' });
+  const [download] = await Promise.all([page.waitForEvent('download'), inspector(page).getByRole('button', { name: 'Download PowerPoint' }).click()]);
+  expect(download.suggestedFilename()).toMatch(/^[^.]+\.pptx$/);
+  const { readFileSync } = await import('node:fs');
+  const { importPptx } = await import('../../src/engine');
+  const deck = await importPptx(new Uint8Array(readFileSync((await download.path())!)));
+  expect(deck.meta.pptx!.slideCount).toBeGreaterThan(1);
+  expect(deck.meta.pptx!.slides.every((s) => ['Title Slide', 'Title and Content', 'Section Header', 'Two Content', 'Picture with Caption', 'Title Only'].includes(s.layout ?? ''))).toBe(true);
+});
+
+test('the Simple view saves a Word page as a deck from a slide template (L6)', async ({ page }) => {
+  await page.getByRole('group', { name: 'Editor' }).getByRole('button', { name: 'Simple' }).click();
+  await page.getByLabel('Document', { exact: true }).setInputFiles(fixture('sample.docx'));
+  const saveAs = page.getByLabel('Save as');
+  await saveAs.selectOption('template');
+  await page.locator('.pages-step').getByLabel('Slide template').setInputFiles(fixture('template.pptx'));
+  await expect(page.locator('.page-file')).toContainText('sample.pptx');
+  await expect(page.getByText('Template: template.pptx')).toBeVisible();
+  const [download] = await Promise.all([page.waitForEvent('download'), page.locator('.page-bar').getByRole('button', { name: 'Download', exact: true }).click()]);
+  expect(download.suggestedFilename()).toBe('sample.pptx');
+  await page.screenshot({ path: 'test-results/pptx-template-simple.png' });
+});
+
+test('video, sound, charts and SmartArt in the preview (L7)', async ({ page }) => {
+  await page.getByRole('button', { name: 'HTML example' }).click();
+  await node(page, 'documentSource-1').click();
+  await inspector(page).getByLabel('File').setInputFiles(fixture('media.pptx'));
+  await bringIn(page);
+  await expect(preview(page).locator('video[controls]')).toHaveCount(1);
+  await expect(preview(page).locator('audio[controls]')).toHaveCount(1);
+  await expect(preview(page).locator('.slide-chart-drawing[role="img"]')).toHaveCount(2);
+  await inspector(page).getByRole('group', { name: 'Slides' }).getByLabel('Show slides').selectOption('slide');
+  const art = preview(page).locator('section.pptx-slide[data-slide="5"]');
+  await expect(art.locator('.pptx-deco')).toHaveCount(3);
+  // The SmartArt's list is still the page's text, but out of sight; its boxes are drawn.
+  const list = art.locator('.slide-smartart li').first();
+  expect((await list.boundingBox())!.width).toBeLessThanOrEqual(1);
+  const chart = preview(page).locator('section.pptx-slide[data-slide="3"] .slide-chart-drawing');
+  expect((await chart.boundingBox())!.height).toBeGreaterThan(100);
+  await chart.scrollIntoViewIfNeeded();
+  await page.locator('.preview-frame').first().screenshot({ path: 'test-results/pptx-media-preview.png' });
 });

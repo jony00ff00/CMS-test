@@ -20,6 +20,8 @@ export function combineDocuments(docs: CmsDocument[]): CmsDocument {
       styles: [...new Set(docs.flatMap((d) => d.meta.styles))],
       warnings: [],
       ...(snippetAssets.length ? { snippetAssets } : {}),
+      // Slides of several decks: the first deck is the one they are written into (the others' slides are copied in).
+      ...(docs.find((d) => d.meta.pptx) && { pptx: docs.find((d) => d.meta.pptx)!.meta.pptx }),
     },
     assets,
   };

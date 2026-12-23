@@ -9,6 +9,8 @@ import {
 } from 'docx';
 import PptxGenJS from 'pptxgenjs';
 import { LOGO_PNG, LOOK_DECK, PNG_BASE64, SAMPLE_CONTENT as content, SAMPLE_DECK, sampleHtml as html, sampleJson as json, UPDATE_DECK_ORIGINAL, UPDATE_DECK_UPDATED, updatePageHtml } from '../src/samples';
+import { mediaDeck } from './media-deck';
+import { templateDeck } from './template-deck';
 import { updateDeck } from './update-deck';
 
 const outDir = join(dirname(fileURLToPath(import.meta.url)), '..', 'tests', 'fixtures');
@@ -168,6 +170,8 @@ async function main() {
     'sample.docx': await docx(),
     'sample.pptx': await pptx(),
     'look.pptx': await lookDeck(),
+    'template.pptx': await templateDeck(),
+    'media.pptx': await mediaDeck(),
     'sample.json': json(),
     'update-original.pptx': await updateDeck(UPDATE_DECK_ORIGINAL),
     'update-updated.pptx': await updateDeck(UPDATE_DECK_UPDATED),

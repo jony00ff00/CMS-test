@@ -111,7 +111,14 @@ const BASE_CSS = [
   ':where(.pptx-box) :where(ul,ol){list-style-position:outside}',
   ':where(.pptx-deco){position:absolute;box-sizing:border-box;pointer-events:none}',
   ':where(figure.pptx-box){overflow:hidden}',
+  ':where(figure.pptx-box.slide-media:has(> audio)){overflow:visible}',
   ':where(figure.pptx-box) img{position:absolute;left:0;top:0;width:100%;height:100%;max-width:none;object-fit:fill}',
+  ':where(figure.pptx-box) video{position:absolute;left:0;top:0;width:100%;height:100%;object-fit:contain;background:#000}',
+  ':where(figure.pptx-box) audio{position:absolute;left:0;bottom:0;width:100%;min-width:16em}',
+  // A chart drawn from its data fills its box; its table and title stay in the page's text, out of sight.
+  ':where(figure.pptx-box) .slide-chart-drawing{position:absolute;inset:0;aspect-ratio:auto!important;background-size:100% 100%!important}',
+  ':where(.slide-smartart.pptx-drawn) > *{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}',
+  ':where(figure.pptx-box.slide-chart) > :not(.slide-chart-drawing){position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}',
   ':where(table.pptx-box){border-collapse:collapse;table-layout:fixed}',
   ':where(table.pptx-box) :where(td,th){vertical-align:top;overflow-wrap:break-word}',
   ':where(.pptx-box.slide-chart,.pptx-box.slide-smartart){overflow:hidden;font-size:1.6cqw;background:#fff}',
@@ -236,6 +243,12 @@ export class DeckLook {
 
 /** One slide's look. */
 export class SlideLook {
+  /** The deck's accent colours, for charts drawn from their data. */
+  accents(): string[] {
+    const colors = this.cc.theme.colors;
+    return ['accent1', 'accent2', 'accent3', 'accent4', 'accent5', 'accent6'].flatMap((k) => (colors[k] ? [`#${colors[k].toLowerCase()}`] : []));
+  }
+
   readonly cc: ColorContext;
   readonly fc: FillContext;
   private z = Z_SLIDE;
@@ -505,6 +518,27 @@ export class SlideLook {
     }
     const cls = this.deck.sheet.cls(decls, (sel) => extra.flatMap((f) => f(sel)), 'g');
     return cls ? `<div class="pptx-deco ${cls}" aria-hidden="true"></div>` : '';
+  }
+
+  /**
+   * SmartArt as PowerPoint last drew it (its saved drawing part): each shape a decoration over the diagram's box, its
+   * text drawn by CSS (the diagram's text stays in the page as a list, out of sight).
+   */
+  smartArtDrawing(drawing: XmlElement | undefined, frame: Box, rels: Map<string, Rel>): string {
+    if (this.mode !== 'slide' || !drawing) return '';
+    const out: string[] = [];
+    const visit = (container: XmlElement | undefined, place: (b: Box) => Box) => {
+      for (const child of kids(container)) {
+        if (child.localName === 'grpSp') visit(child, groupPlace(child, place));
+        else if (child.localName === 'sp') {
+          const xfrm = path(child, 'spPr', 'xfrm');
+          const own = boxOf(xfrm);
+          out.push(this.decoration(child, place({ ...own, x: frame.x + own.x, y: frame.y + own.y }), this.nextZ(), rels, flipsOf(xfrm)));
+        }
+      }
+    };
+    visit(kid(drawing, 'spTree'), (b) => b);
+    return out.join('');
   }
 
   /** The master's and layout's own shapes (logos, bars, lines), unless the layout or slide hides them. */

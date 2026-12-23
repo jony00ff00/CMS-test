@@ -6,7 +6,7 @@ import { createStore } from 'zustand/vanilla';
 import {
   connect as connectEdge, GraphEvaluator, nodeRegistry, storeFile, type Anchor, type CanvasNote, type EdgeCandidate, type Graph,
   type GraphNode, type NodeResult as Result, outputVariant, variantConfig, variantDifference, variantsFor, withVariantSettings, type ObjectNodeConfig, type NodeRegistry, type NodeResult, type SelectorConfig, type StoredFile, addVersion, carryParams,
-  cleanClassName, cleanClassNames, customSnippet, latestVersion, moveEdge, removeSnippet, snippetIdFor, type Snippet, type SnippetLibrary, type SnippetNodeConfig, type DocumentSourceConfig, type PptxContentMode,
+  cleanClassName, cleanClassNames, customSnippet, latestVersion, moveEdge, removeSnippet, snippetIdFor, type Snippet, type SnippetLibrary, type SnippetNodeConfig, type DocumentSourceConfig, type PptxContentMode, type OutputConfig,
 } from '../engine';
 import { sampleHtml, sampleJson } from '../samples';
 import { seedLibrary } from '../snippets/seed';
@@ -167,6 +167,8 @@ export interface EditorState {
   openExampleProject(text: string): void;
   /** Add an image or video file and use it in an Insert node. */
   chooseMediaFile(nodeId: string, name: string, data: Uint8Array): void;
+  /** Add a slide template (.pptx / .potx) and use it in an Output (PowerPoint: a new deck in its design). */
+  chooseSlideTemplate(nodeId: string, name: string, data: Uint8Array): void;
   /** Add an image or video file and use it in one of an Insert node's items. */
   chooseItemMediaFile(nodeId: string, itemId: string, name: string, data: Uint8Array): void;
   /** Add a saved selection to a manual Selector node. */
@@ -779,6 +781,13 @@ export function createEditorStore(options: EditorOptions = {}) {
           `${name} is ${(data.byteLength / 1024 / 1024).toFixed(1)} MB. Large files make the project big and may not fit in this browser's storage; a linked image or video keeps it small.`,
         );
       }
+    },
+
+    chooseSlideTemplate(nodeId, name, data) {
+      batch(() => {
+        const file = get().addFile(name, data);
+        get().updateConfig<OutputConfig>(nodeId, (c) => ({ ...c, format: 'pptx', template: { fileId: file.id, name } }));
+      });
     },
 
     loadExample(kind) {

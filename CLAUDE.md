@@ -98,7 +98,49 @@ Snippet nodes wrap or add to those parts, and Output previews or exports the res
   Empty paragraphs never on the page stay. `pptxExportBlocker(doc)`, `withoutDeckKeys(doc)` (Outputs strip the keys
   from pages), `PPTX_MIME`. Output `format: 'pptx'` finds the deck by `meta.pptx.source.hash` in `ctx.files`, outputs
   `pptx` (Uint8Array) + `html`, info changed / added / removed / slides / slidesRemoved / slidesCopied. Tests
-  `tests/engine/pptx-export.test.ts` (checked by hand with python-pptx and LibreOffice).
+  `tests/engine/pptx-export.test.ts` (checked by hand with python-pptx and LibreOffice). Text without a key goes into the
+  shape named by `data-pptx-body` = "<slide>/<shape>" (notes "<slide>/n<id>") on the nearest top-level ul / ol, layout
+  `div.pptx-box` or notes aside: first into a brought-in paragraph not on the page, else after its last paragraph (so a
+  Fill template slot or repeat into a deck fills the right text box, never the title); notes text never goes into the
+  slide (an empty notes page gets it in its body, a slide without one gets a new page, `addNotesPage`; info
+  `notesAdded`).
+- Engine 0.16.0, PowerPoint L6 / L7. `pptx-package.ts`: shared package writing (`openPackage` → `Package` { zip, parse,
+  write, read, rels, save }, `relList`, `addRel`, `relativeTarget`, `freePart`, `ContentTypes` (`copyFrom` other
+  packages), `removePart`, `addNotesPage`, `escapeXml`). L6 `pptx-template.ts`: `buildFromTemplate(doc, templateBytes,
+  name)` → { data, warnings, slides, layouts (name → count), pictures, tables }: the template's slides, notes and
+  sections go; the document is split like the slide deck Output (`toSlideDeck`); `readSlide` makes a `SlideModel` (title
+  from the first h1 / h2, body paragraphs with level and bullet none / bullet / number, pictures and tables, notes,
+  `data-layout`); `pickLayout`: by name, else by type (h1 or first slide alone → title, a heading alone → secHead, a
+  picture and text → picTx, else obj / tx / twoObj / titleOnly); placeholders inherit their place (no xfrm), text boxes
+  where the layout has no body, pictures fit their area (contain) or fill a picture placeholder (cover, `srcRect`),
+  tables as `a:tbl` (template's default table style, else Medium Style 2 Accent 1), notes need the template's notes
+  master; .potx becomes .pptx; warnings for web pictures, media, unsupported pictures, notes lost. Output
+  `OutputConfig.template { fileId, name }` (format pptx; dependency on the file's hash; info format, fileName, template,
+  slides, layouts "Title Slide × 1, …", pictures, tables); a non-deck page with format pptx and no template is an
+  error. Fixture `template.pptx` (`scripts/template-deck.ts`, `TEMPLATE_DECK`: six typed layouts, accent colour,
+  background, an example slide); tests `tests/engine/pptx-template.test.ts`.
+  L7: video / audio (`readMedia`, `MEDIA_TYPES`): `<figure class="slide-media"><video src="asset:…" controls playsinline
+  preload="metadata" poster>` / `<audio controls>` (external http(s) links as src; local links and unsupported types
+  warn), shape kind `media` (removable on export); `serialize` inlines `poster` too. Charts (`pptx-chart.ts`:
+  `readChart` → `ChartData` (bar / column, clustered / stacked / percent, line, area, pie, doughnut; scatter / radar as
+  lines), `chartSvg(data, w, h, palette, withTitle)`, `svgDataUri`): a `div.slide-chart-drawing[role=img][aria-label]`
+  with the SVG as a CSS background (no text), before the table; colours from the series, else the theme's accents
+  (`SlideLook.accents()`); as on the slide the drawing fills the box and the table / caption are visually hidden; no
+  warning any more. SmartArt as on the slide: its saved drawing (`dsp:dataModelExt relId`, else the slide's only
+  `diagramDrawing` rel) as decorations (`SlideLook.smartArtDrawing`), the list visually hidden (`pptx-drawn`); without a
+  drawing a warning. Slides from another deck: slides carry `data-pptx-deck` (`deckId(hash)`, 12 characters; stripped
+  by `withoutDeckKeys`); `combineDocuments` keeps the first deck's `meta.pptx`; `exportPptx(doc, bytes, { decks })` (the
+  Output passes every other .pptx in `ctx.files` by hash) copies a foreign slide with `copySlide` (`pptx-merge.ts`: its
+  layout, that layout's master with all its layouts and theme, media, charts and their workbooks, diagrams, once per
+  deck, renamed, content types copied; the master joins `sldMasterIdLst` with master / layout ids renumbered past the
+  deck's (≥ 2147483648); its notes page when the deck has a notes master), then writes the page's edits into it (keys
+  from a fresh import of that deck); a missing deck leaves its slides out with a warning, another slide size warns;
+  info `slidesFromOtherDecks`. Fixture `media.pptx` (`scripts/media-deck.ts`, `MEDIA_DECK`: tiny MP4 / WAV, line and pie
+  charts, SmartArt with data, drawing, layout / style / colours parts); tests `tests/engine/pptx-l7.test.ts`. UI: Output
+  inspector "Slide template" (`SlideTemplateField`, store `chooseSlideTemplate`; "Write back into the deck instead"),
+  node summary "PowerPoint · N slides from <template>", download `<name>.pptx`; Simple "Save as" "PowerPoint: the same
+  deck with the changes" / "PowerPoint: a new deck from a slide template" (+ "Choose a slide template…"), `pageFileName`
+  without ".edited" for a template; e2e in `pptx.spec.ts`.
 - `slide-deck.ts`: `toSlideDeck(doc)` for Output format `slides`: keeps `section.slide`s (warns about top-level content
   outside them), or splits other documents at top-level h1 / h2 (also a block that starts with one, e.g. a callout
   around it); adds `DECK_VIEWER` as a snippet asset (CSS + JS). The viewer only styles once its script ran
@@ -671,7 +713,8 @@ slides copied from the page's own elements, pick a place, Changes view, Simple v
 Selectors into its inputs), upright layout (palette on top, inspector and preview in a dock at the bottom; phones
 stacked), Fill template slots and content from connected Selectors, slide navigation in the preview, highlighted nodes, PowerPoint L0–L5 (bring in as full slides / text / text and
 pictures; layout model; .pptx export by writing back into the deck; deck styles; shapes and backgrounds; slides as on
-the slide; L6 new decks from a template, L7 media / charts / SmartArt / merging decks are planned). Ideas for later: merge node, subgraphs, evaluation in a Web Worker,
+the slide; L6 new decks from any document and a slide template; L7 video and sound, charts drawn from their data,
+SmartArt from its drawing, speaker notes written back, slides from other decks). Ideas for later: merge node, subgraphs, evaluation in a Web Worker,
 dark mode, rich-text JSON formats (ProseMirror, Portable Text).
 
 ## Deployment

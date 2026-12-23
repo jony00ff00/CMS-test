@@ -200,10 +200,12 @@ export function serialize(doc: CmsDocument, options: SerializeOptions = {}): str
   if (options.inlineAssets) {
     tree = structuredClone(tree);
     visitElements(tree, (el) => {
-      const src = el.properties.src;
-      if (typeof src === 'string' && src.startsWith('asset:')) {
-        const asset = doc.assets[src.slice('asset:'.length)];
-        if (asset) el.properties.src = `data:${asset.contentType};base64,${asset.base64}`;
+      for (const name of ['src', 'poster'] as const) {
+        const value = el.properties[name];
+        if (typeof value === 'string' && value.startsWith('asset:')) {
+          const asset = doc.assets[value.slice('asset:'.length)];
+          if (asset) el.properties[name] = `data:${asset.contentType};base64,${asset.base64}`;
+        }
       }
     });
   }

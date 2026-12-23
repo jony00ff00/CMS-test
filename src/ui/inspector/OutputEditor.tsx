@@ -29,7 +29,8 @@ export function OutputEditor({ node }: { node: GraphNode }) {
 
   const save = () => {
     if (!ok) return;
-    if (format === 'pptx') download(`${baseName}.edited.pptx`, new Blob([result.outputs.pptx as BlobPart], { type: PPTX_MIME }), PPTX_MIME);
+    if (format === 'pptx')
+      download(`${baseName}${config.template ? '' : '.edited'}.pptx`, new Blob([result.outputs.pptx as BlobPart], { type: PPTX_MIME }), PPTX_MIME);
     else if (format === 'json') download(`${baseName}.edited.json`, result.outputs.json as string, 'application/json');
     else download(`${baseName}${format === 'slides' ? '.slides' : ''}.html`, result.outputs.html as string, 'text/html');
   };
@@ -42,7 +43,10 @@ export function OutputEditor({ node }: { node: GraphNode }) {
             label="Combine the documents"
             value={config.combine ?? 'merge'}
             options={[
-              { value: 'merge', label: 'Apply all their changes to one document' },
+              {
+                value: 'merge',
+                label: 'Apply all their changes to one document',
+              },
               { value: 'append', label: 'Show them one after another' },
             ]}
             hint={
@@ -60,7 +64,13 @@ export function OutputEditor({ node }: { node: GraphNode }) {
               return (
                 <li key={e.id}>
                   <span>{label}</span>
-                  <button type="button" className="ghost small-button" aria-label={`Move ${source?.id ?? e.source} up`} disabled={i === 0} onClick={() => editorStore.getState().moveInput(e.id, -1)}>
+                  <button
+                    type="button"
+                    className="ghost small-button"
+                    aria-label={`Move ${source?.id ?? e.source} up`}
+                    disabled={i === 0}
+                    onClick={() => editorStore.getState().moveInput(e.id, -1)}
+                  >
                     ↑
                   </button>
                   <button
@@ -92,26 +102,33 @@ export function OutputEditor({ node }: { node: GraphNode }) {
           { value: 'html', label: 'Web page (HTML)' },
           { value: 'json', label: 'JSON file (changed fields written back)' },
           { value: 'slides', label: 'Slide deck (one slide at a time)' },
-          ...(deck || format === 'pptx' ? [{ value: 'pptx' as const, label: 'PowerPoint deck (.pptx)' }] : []),
+          { value: 'pptx', label: 'PowerPoint deck (.pptx)' },
         ]}
         hint={
           appended
             ? 'Documents shown one after another can only be made into a web page.'
             : format === 'json'
-            ? 'Only the mapped fields change; everything else in the file stays as it was.'
-            : format === 'pptx'
-            ? (pptxBlocker ??
-              'The original deck with the page’s changes: changed, new and removed text, removed pictures and slides, slides shown twice copied, in the page’s order. Layouts, themes and positions stay as they were.')
-            : format === 'slides'
-            ? 'A page that shows one slide at a time: arrow keys, Space, Page Up / Down, Home / End, N for speaker notes. Documents without slides get a new slide at each heading.'
-            : input?.meta.json && !jsonPossible
-              ? 'This JSON source uses a template, so it can only be exported as a page.'
-              : undefined
+              ? 'Only the mapped fields change; everything else in the file stays as it was.'
+              : format === 'pptx'
+                ? config.template
+                  ? 'A new deck in the template’s design: a slide per slide of the page (or per top-level heading), each in a fitting layout (title, section, title and content, picture with caption), with its pictures, tables and speaker notes.'
+                  : deck
+                    ? (pptxBlocker ??
+                      'The original deck with the page’s changes: changed, new and removed text, removed pictures and slides, slides shown twice copied, in the page’s order. Layouts, themes and positions stay as they were. Or choose a slide template to make a new deck in another design.')
+                    : 'Choose a slide template (.pptx or .potx): the page becomes a deck in its design.'
+                : format === 'slides'
+                  ? 'A page that shows one slide at a time: arrow keys, Space, Page Up / Down, Home / End, N for speaker notes. Documents without slides get a new slide at each heading.'
+                  : input?.meta.json && !jsonPossible
+                    ? 'This JSON source uses a template, so it can only be exported as a page.'
+                    : undefined
         }
         onChange={(f) => update({ format: f })}
       />
       {format === 'pptx' ? (
-        ok && result.info.format === 'pptx' && <PptxSummary info={result.info} />
+        <>
+          <SlideTemplateField nodeId={node.id} config={config} deck={!!deck} />
+          {ok && result.info.format === 'pptx' && <PptxSummary info={result.info} />}
+        </>
       ) : format === 'json' ? (
         <CheckboxField
           label="Include snippet CSS and JavaScript"
@@ -150,7 +167,8 @@ export function OutputEditor({ node }: { node: GraphNode }) {
       />
       {problems > 0 && (
         <p className={config.strict ? 'error-text small' : 'hint warn-text'} role="status">
-          {problems} problem{problems === 1 ? '' : 's'} before this page{config.strict ? ': fix them to download it.' : ' (see below).'}
+          {problems} problem{problems === 1 ? '' : 's'} before this page
+          {config.strict ? ': fix them to download it.' : ' (see below).'}
         </p>
       )}
       <button type="button" className="primary" onClick={save} disabled={!ok}>
@@ -159,16 +177,68 @@ export function OutputEditor({ node }: { node: GraphNode }) {
       {ok && format === 'json' && (
         <details className="advanced">
           <summary>Show the JSON</summary>
-          <pre className="json-preview" aria-label="Exported JSON">{result.outputs.json as string}</pre>
+          <pre className="json-preview" aria-label="Exported JSON">
+            {result.outputs.json as string}
+          </pre>
         </details>
       )}
     </>
   );
 }
 
-/** What writing the deck back changed. */
+/** The slide template a new deck is made from (or, for a document from a deck, none: written back into it). */
+function SlideTemplateField({ nodeId, config, deck }: { nodeId: string; config: OutputConfig; deck: boolean }) {
+  const update = (patch: Partial<OutputConfig>) => editorStore.getState().updateConfig<OutputConfig>(nodeId, (c) => ({ ...c, ...patch }));
+  return (
+    <div className="field slide-template">
+      <span className="field-label">Slide template</span>
+      {config.template ? (
+        <p className="hint">
+          <strong>{config.template.name ?? 'template.pptx'}</strong>
+          {deck && (
+            <>
+              {' '}
+              <button type="button" className="ghost small-button" onClick={() => update({ template: undefined })}>
+                Write back into the deck instead
+              </button>
+            </>
+          )}
+        </p>
+      ) : (
+        deck && <p className="hint">None: the page’s changes are written back into its own deck.</p>
+      )}
+      <div className="file-row">
+        <label className="button">
+          {config.template ? 'Choose another template…' : 'Choose a slide template…'}
+          <input
+            type="file"
+            aria-label="Slide template"
+            className="visually-hidden"
+            accept=".pptx,.potx,application/vnd.openxmlformats-officedocument.presentationml.presentation,application/vnd.openxmlformats-officedocument.presentationml.template"
+            onChange={async (e) => {
+              const file = e.target.files?.[0];
+              e.target.value = '';
+              if (file) editorStore.getState().chooseSlideTemplate(nodeId, file.name, new Uint8Array(await file.arrayBuffer()));
+            }}
+          />
+        </label>
+      </div>
+    </div>
+  );
+}
+
+/** What writing the deck back (or making a new one from a template) did. */
 function PptxSummary({ info }: { info: NodeResult['info'] }) {
   const n = (k: string) => Number(info[k] ?? 0);
+  if (info.template) {
+    return (
+      <p className="hint" role="status" aria-label="Deck changes">
+        {n('slides')} slide{n('slides') === 1 ? '' : 's'} from {String(info.template)}: {String(info.layouts || 'no layouts')}
+        {n('pictures') ? `, ${n('pictures')} picture${n('pictures') === 1 ? '' : 's'}` : ''}
+        {n('tables') ? `, ${n('tables')} table${n('tables') === 1 ? '' : 's'}` : ''}.
+      </p>
+    );
+  }
   const parts = [
     n('changed') && `${n('changed')} paragraph${n('changed') === 1 ? '' : 's'} changed`,
     n('added') && `${n('added')} added`,

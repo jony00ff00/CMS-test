@@ -13,8 +13,11 @@
 //   page's order. Slides that were not brought in (hidden, or outside the chosen range) stay as they are.
 // Everything else in the deck (layouts, themes, positions, other shapes) stays exactly as it was.
 import type { Element as HastElement, ElementContent, Root, RootContent } from 'hast';
-import type JSZipType from 'jszip';
-import type { CmsDocument } from './types';
+import { copySlide, type CopyState } from './pptx-merge';
+import { addNotesPage, ContentTypes, escapeXml, openPackage, type Package } from './pptx-package';
+import { importPptx } from './pptx';
+import { deckId } from './pptx-xml';
+import type { CmsDocument, PptxSlideInfo } from './types';
 
 const NS = {
   p: 'http://schemas.openxmlformats.org/presentationml/2006/main',
@@ -37,7 +40,18 @@ export interface PptxExportResult {
   slides: number;
   slidesRemoved: number;
   slidesCopied: number;
+  /** Slides copied in from other decks. */
+  slidesFromOtherDecks: number;
+  /** Notes pages added for slides that had none. */
+  notesAdded: number;
 }
+
+export interface PptxExportOptions {
+  /** Other decks the page's slides may come from (`data-pptx-deck`), by content hash. */
+  decks?: Record<string, { name: string; data: Uint8Array }>;
+}
+
+export { deckId };
 
 /** Why a document cannot be written back as a .pptx (undefined: it can). */
 export function pptxExportBlocker(doc: CmsDocument): string | undefined {
@@ -110,7 +124,7 @@ interface Flags {
   sub?: boolean;
   href?: string;
 }
-type Segment = ({ text: string } & Flags) | { br: true };
+export type Segment = ({ text: string } & Flags) | { br: true };
 
 const INLINE_FLAGS: Record<string, keyof Flags> = { strong: 'b', b: 'b', em: 'i', i: 'i', u: 'u', s: 's', del: 's', strike: 's', sup: 'sup', sub: 'sub' };
 const BLOCK_CHILDREN = new Set(['ul', 'ol', 'p', 'div', 'table', 'figure', 'section', 'aside', 'blockquote', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'pre']);
@@ -119,7 +133,7 @@ const TEXT_BLOCKS = new Set(['p', 'li', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'blo
 const sameFlags = (a: Flags, b: Flags) => !!a.b === !!b.b && !!a.i === !!b.i && !!a.u === !!b.u && !!a.s === !!b.s && !!a.sup === !!b.sup && !!a.sub === !!b.sub && (a.href ?? '') === (b.href ?? '');
 
 /** Inline content as runs of text with their formatting; block children (a nested list) are left out. */
-function segmentsOf(nodes: ElementContent[]): Segment[] {
+export function segmentsOf(nodes: ElementContent[]): Segment[] {
   const out: Segment[] = [];
   const walk = (n: ElementContent, flags: Flags) => {
     if (n.type === 'text') {
@@ -187,6 +201,8 @@ const classes = (el: HastElement) => (Array.isArray(el.properties.className) ? e
 interface PageSlide {
   number: number;
   section: HastElement;
+  /** The deck it came from (`data-pptx-deck`), when it says. */
+  deck?: string;
 }
 
 function pageSlides(tree: Root): PageSlide[] {
@@ -194,7 +210,8 @@ function pageSlides(tree: Root): PageSlide[] {
   const walk = (n: Root | RootContent) => {
     if (n.type === 'element' && n.tagName === 'section' && classes(n).includes('slide') && n.properties.dataSlide !== undefined) {
       const number = Number(n.properties.dataSlide);
-      if (Number.isInteger(number)) return void out.push({ number, section: n });
+      const deck = typeof n.properties.dataPptxDeck === 'string' ? n.properties.dataPptxDeck : undefined;
+      if (Number.isInteger(number)) return void out.push({ number, section: n, ...(deck && { deck }) });
     }
     if ('children' in n) (n.children as RootContent[]).forEach(walk);
   };
@@ -204,7 +221,8 @@ function pageSlides(tree: Root): PageSlide[] {
 
 /** What a slide on the page holds, in reading order: keyed paragraphs, new text blocks, and the blocks still there. */
 interface SlideContent {
-  entries: { keys?: string[]; el: HastElement }[];
+  /** `body`: the text body of the nearest element around it that names one (`data-pptx-body`). */
+  entries: { keys?: string[]; el: HastElement; body?: string; notes?: boolean }[];
   shapes: Set<string>;
 }
 
@@ -213,26 +231,28 @@ function slideContent(section: HastElement): SlideContent {
   const shapes = new Set<string>();
   // `inBlock`: inside a picture, table, chart or SmartArt, text without a key is the block's own (a chart's data, a
   // caption), not new text.
-  const walk = (n: ElementContent, inBlock: boolean) => {
+  const walk = (n: ElementContent, inBlock: boolean, body?: string, notes = false) => {
     if (n.type !== 'element') return;
+    if (typeof n.properties.dataPptxBody === 'string') body = n.properties.dataPptxBody;
+    if (n.tagName === 'aside' && classes(n).includes('speaker-notes')) notes = true;
     if (typeof n.properties.dataPptxShape === 'string') {
       shapes.add(n.properties.dataPptxShape);
       inBlock = true;
     }
     const keys = typeof n.properties.dataPptx === 'string' ? n.properties.dataPptx.split(/\s+/).filter(Boolean) : undefined;
-    const nested = () => n.children.forEach((c) => c.type === 'element' && (c.tagName === 'ul' || c.tagName === 'ol') && walk(c, inBlock));
+    const nested = () => n.children.forEach((c) => c.type === 'element' && (c.tagName === 'ul' || c.tagName === 'ol') && walk(c, inBlock, body, notes));
     if (keys?.length) {
-      entries.push({ keys, el: n });
+      entries.push({ keys, el: n, body, notes });
       // A list item's nested list holds paragraphs of its own.
       if (n.tagName === 'li') nested();
       return;
     }
     if (!inBlock && TEXT_BLOCKS.has(n.tagName) && hasText(n)) {
-      entries.push({ el: n });
+      entries.push({ el: n, body, notes });
       if (n.tagName === 'li') nested();
       return;
     }
-    n.children.forEach((c) => walk(c, inBlock));
+    n.children.forEach((c) => walk(c, inBlock, body, notes));
   };
   section.children.forEach((c) => walk(c, false));
   return { entries, shapes };
@@ -241,16 +261,7 @@ function slideContent(section: HastElement): SlideContent {
 // ---------------------------------------------------------------------------------------------
 // The deck side
 
-interface Package {
-  zip: JSZipType;
-  parse: (text: string) => XmlDocument;
-  write: (doc: XmlDocument) => string;
-}
-
-async function readXml(pkg: Package, part: string): Promise<XmlDocument | undefined> {
-  const file = pkg.zip.file(part);
-  return file ? pkg.parse(await file.async('string')) : undefined;
-}
+const readXml = (pkg: Package, part: string): Promise<XmlDocument | undefined> => pkg.read(part);
 
 /** A slide part being written: its XML, its relationships and its notes. */
 interface SlidePart {
@@ -408,29 +419,15 @@ const isPlaceholder = (shape: XmlElement) => !!kid(path(kids(shape).find((k) => 
 
 // ---------------------------------------------------------------------------------------------
 
-export async function exportPptx(page: CmsDocument, original: Uint8Array): Promise<PptxExportResult> {
+export async function exportPptx(page: CmsDocument, original: Uint8Array, options: PptxExportOptions = {}): Promise<PptxExportResult> {
   const blocker = pptxExportBlocker(page);
   if (blocker) throw new Error(blocker);
   const meta = page.meta.pptx!;
-  const [{ default: JSZip }, { DOMParser, XMLSerializer }] = await Promise.all([import('jszip'), import('@xmldom/xmldom')]);
-  let zip: JSZipType;
-  try {
-    zip = await JSZip.loadAsync(original);
-  } catch {
-    throw new Error(`Could not read ${meta.source?.name ?? 'the deck'}: it is not a valid .pptx file`);
-  }
-  const parser = new DOMParser({ errorHandler: { warning: () => {} } });
-  const serializer = new XMLSerializer();
-  const pkg: Package = {
-    zip,
-    parse: (text) => parser.parseFromString(text, 'application/xml') as unknown as XmlDocument,
-    write: (doc) => {
-      const text = serializer.serializeToString(doc as never);
-      return text.startsWith('<?xml') ? text : `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n${text}`;
-    },
-  };
+  const pkg = await openPackage(original, meta.source?.name ?? 'the deck');
+  const zip = pkg.zip;
   const warnings: string[] = [];
   const counts = { changed: 0, added: 0, removed: 0 };
+  const baseDeck = deckId(meta.source?.hash ?? '');
 
   const presPart = 'ppt/presentation.xml';
   const pres = await readXml(pkg, presPart);
@@ -449,19 +446,97 @@ export async function exportPptx(page: CmsDocument, original: Uint8Array): Promi
   const infoOf = new Map(meta.slides.map((s) => [s.number, s]));
 
   const page_ = pageSlides(page.tree);
-  for (const s of page_) if (!deckSlides[s.number - 1]) warnings.push(`Slide ${s.number} is not in the deck: left out`);
-  const occurrences = page_.filter((s) => deckSlides[s.number - 1]);
+  const foreign = (s: PageSlide) => !!s.deck && s.deck !== baseDeck;
+  for (const s of page_) if (!foreign(s) && !deckSlides[s.number - 1]) warnings.push(`Slide ${s.number} is not in the deck: left out`);
+  const occurrences = page_.filter((s) => foreign(s) || deckSlides[s.number - 1]);
   const seen = new Set<number>();
 
   let nextSlideFile = 1 + Math.max(0, ...Object.keys(zip.files).map((f) => Number(/^ppt\/slides\/slide(\d+)\.xml$/.exec(f)?.[1] ?? 0)));
   let nextSldId = 1 + Math.max(255, ...kids(sldIdLst, 'sldId').map((s) => Number(attr(s, 'id') ?? 0)));
   const presRelIds = new Set(kids(presRelsRoot, 'Relationship').map((r) => attr(r, 'Id')));
   const typesRoot = types.documentElement as unknown as XmlElement;
+  const contentTypes = new ContentTypes(types, pkg);
   /** The slide id elements, in their new order. */
-  const written: { el: XmlElement; number: number; copyOf?: string }[] = [];
+  const written: { el: XmlElement; number: number; copyOf?: string; foreign?: boolean }[] = [];
   let copied = 0;
+  let fromOthers = 0;
+  let notesAdded = 0;
+  const others = new Map<string, { state: CopyState; slides: string[]; info: PptxSlideInfo[]; size?: { cx: number; cy: number } } | null>();
+  const sldSz = kid(presRoot, 'sldSz');
+  const baseSize = { cx: Number(attr(sldSz, 'cx') ?? 0), cy: Number(attr(sldSz, 'cy') ?? 0) };
+  const sizeWarned = new Set<string>();
+
+  /** A new slide id and presentation relationship for a new slide part. */
+  const addSlideEntry = (name: string, like: XmlElement | undefined) => {
+    // Ids taken so far, also by relationships added elsewhere (a copied deck's master).
+    for (const r of kids(presRelsRoot, 'Relationship')) presRelIds.add(attr(r, 'Id') ?? '');
+    let n = presRelIds.size + 1;
+    while (presRelIds.has(`rId${n}`)) n++;
+    presRelIds.add(`rId${n}`);
+    const rel = presRels.createElementNS(NS.rels, 'Relationship');
+    rel.setAttribute('Id', `rId${n}`);
+    rel.setAttribute('Type', `${REL_TYPE}/slide`);
+    rel.setAttribute('Target', name.replace(/^ppt\//, ''));
+    presRelsRoot.appendChild(rel);
+    const el = like ? make(pres, like, 'sldId') : (pres.createElementNS(NS.p, 'p:sldId') as unknown as XmlElement);
+    el.setAttribute('id', String(nextSldId++));
+    el.setAttributeNS(NS.r, 'r:id', `rId${n}`);
+    return el;
+  };
 
   for (const occurrence of occurrences) {
+    if (foreign(occurrence)) {
+      // A slide from another deck: copied in with its layout, master and theme, then written like the others.
+      const id = occurrence.deck!;
+      if (!others.has(id)) {
+        const found = Object.entries(options.decks ?? {}).find(([hash]) => deckId(hash) === id);
+        if (!found) others.set(id, null);
+        else {
+          const src = await openPackage(found[1].data, found[1].name);
+          const srcPres = await src.read(presPart);
+          const srcRels = relTargets(await src.read(relsPathOf(presPart)));
+          const srcRoot = srcPres?.documentElement as unknown as XmlElement | undefined;
+          const slides = kids(kid(srcRoot, 'sldIdLst'), 'sldId').map((el) => resolveTarget(presPart, srcRels.get(relId(el) ?? '') ?? ''));
+          const srcSz = kid(srcRoot, 'sldSz');
+          const imported = await importPptx(found[1].data, { fileName: found[1].name, includeHidden: true, slideStyles: false });
+          others.set(id, {
+            state: { src, srcTypes: await ContentTypes.of(src), dst: pkg, dstTypes: contentTypes, pres, presRels, copied: new Map(), taken: new Set() },
+            slides,
+            info: imported.meta.pptx?.slides ?? [],
+            size: { cx: Number(attr(srcSz, 'cx') ?? 0), cy: Number(attr(srcSz, 'cy') ?? 0) },
+          });
+          if (baseSize.cx && (Number(attr(srcSz, 'cx')) !== baseSize.cx || Number(attr(srcSz, 'cy')) !== baseSize.cy) && !sizeWarned.has(id)) {
+            sizeWarned.add(id);
+            warnings.push(`${found[1].name} has another slide size than ${meta.source?.name ?? 'the deck'}: its slides may not fit`);
+          }
+        }
+      }
+      const other = others.get(id);
+      const srcSlide = other?.slides[occurrence.number - 1];
+      if (!other || !srcSlide || !other.state.src.zip.file(srcSlide)) {
+        warnings.push(`Slide ${occurrence.number} comes from a deck that is not in the project any more: left out`);
+        continue;
+      }
+      const { part: name, notes } = await copySlide(other.state, srcSlide);
+      contentTypes.override(name, SLIDE_CONTENT_TYPE);
+      const doc = (await readXml(pkg, name))!;
+      const rels = await pkg.rels(name);
+      const notesDoc = notes ? await readXml(pkg, notes) : undefined;
+      const part: SlidePart = { part: name, doc, rels, ...(notes && notesDoc && { notes: { part: notes, doc: notesDoc, rels: await pkg.rels(notes) } }) };
+      const info = other.info[occurrence.number - 1];
+      const extra = writeSlide(part, slideContent(occurrence.section), occurrence.number, info?.keys ?? [], info?.shapes ?? [], true, counts, warnings);
+      if (extra.length && part.notes) writeNotesBody(pkg, part.notes.doc, extra.map(notesParagraph));
+      else if (extra.length && (await addNotesPage(pkg, contentTypes, name, rels, extra.map(notesParagraph)))) notesAdded++;
+      pkg.save(name, part.doc);
+      pkg.save(relsPathOf(name), part.rels);
+      if (part.notes) {
+        pkg.save(part.notes.part, part.notes.doc);
+        pkg.save(relsPathOf(part.notes.part), part.notes.rels);
+      }
+      written.push({ el: addSlideEntry(name, kids(sldIdLst, 'sldId')[0]), number: -1, foreign: true });
+      fromOthers++;
+      continue;
+    }
     const deck = deckSlides[occurrence.number - 1];
     const first = !seen.has(occurrence.number);
     seen.add(occurrence.number);
@@ -486,26 +561,21 @@ export async function exportPptx(page: CmsDocument, original: Uint8Array): Promi
       const relsRoot = rels.documentElement as unknown as XmlElement;
       for (const r of kids(relsRoot, 'Relationship')) if ((attr(r, 'Type') ?? '').endsWith('/notesSlide')) relsRoot.removeChild(r);
       part = { part: name, doc, rels };
-      const override = types.createElementNS(NS.ct, 'Override');
-      override.setAttribute('PartName', `/${name}`);
-      override.setAttribute('ContentType', SLIDE_CONTENT_TYPE);
-      typesRoot.appendChild(override);
-      let n = presRelIds.size + 1;
-      while (presRelIds.has(`rId${n}`)) n++;
-      presRelIds.add(`rId${n}`);
-      const rel = presRels.createElementNS(NS.rels, 'Relationship');
-      rel.setAttribute('Id', `rId${n}`);
-      rel.setAttribute('Type', `${REL_TYPE}/slide`);
-      rel.setAttribute('Target', name.replace(/^ppt\//, ''));
-      presRelsRoot.appendChild(rel);
-      el = make(pres, deck.el, 'sldId');
-      el.setAttribute('id', String(nextSldId++));
-      el.setAttributeNS(NS.r, 'r:id', `rId${n}`);
+      contentTypes.override(name, SLIDE_CONTENT_TYPE);
+      el = addSlideEntry(name, deck.el);
       copied++;
     }
     written.push({ el, number: occurrence.number, ...(!first && { copyOf: attr(deck.el, 'id') }) });
     if (included.has(occurrence.number)) {
-      writeSlide(part, slideContent(occurrence.section), occurrence.number, infoOf.get(occurrence.number)?.keys ?? [], infoOf.get(occurrence.number)?.shapes ?? [], meta.includeNotes ?? true, counts, warnings);
+      const extra = writeSlide(part, slideContent(occurrence.section), occurrence.number, infoOf.get(occurrence.number)?.keys ?? [], infoOf.get(occurrence.number)?.shapes ?? [], meta.includeNotes ?? true, counts, warnings);
+      // Speaker notes for a slide whose notes page has no text yet: into its notes body, or a notes page of its own.
+      if (extra.length && part.notes && writeNotesBody(pkg, part.notes.doc, extra.map(notesParagraph))) counts.added += extra.length;
+      else if (extra.length && !part.notes) {
+        if (await addNotesPage(pkg, contentTypes, part.part, part.rels, extra.map(notesParagraph))) {
+          notesAdded++;
+          counts.added += extra.length;
+        } else warnings.push(`Slide ${occurrence.number}: its new speaker notes were left out (the deck has no notes page design)`);
+      }
     }
     zip.file(part.part, pkg.write(part.doc));
     zip.file(relsPathOf(part.part), pkg.write(part.rels));
@@ -535,7 +605,7 @@ export async function exportPptx(page: CmsDocument, original: Uint8Array): Promi
       removedSlides.push(deck);
       return;
     }
-    const at = written.findIndex((w, k) => k >= next && w.number === number && !w.copyOf);
+    const at = written.findIndex((w, k) => k >= next && w.number === number && !w.copyOf && !w.foreign);
     if (at < 0) return;
     for (const w of written.slice(next, at + 1)) {
       order.push(w.el);
@@ -578,7 +648,7 @@ export async function exportPptx(page: CmsDocument, original: Uint8Array): Promi
   zip.file('[Content_Types].xml', pkg.write(types));
 
   const data = await zip.generateAsync({ type: 'uint8array', compression: 'DEFLATE', mimeType: PPTX_MIME });
-  return { data, warnings, ...counts, slides: order.length, slidesRemoved: removedSlides.length, slidesCopied: copied };
+  return { data, warnings, ...counts, slides: order.length, slidesRemoved: removedSlides.length, slidesCopied: copied, slidesFromOtherDecks: fromOthers, notesAdded };
 }
 
 /** One paragraph to write: from the page element `nodes`, in place of (or, `copy`, after) deck paragraph `index`. */
@@ -597,8 +667,10 @@ function writeSlide(
   includeNotes: boolean,
   counts: { changed: number; added: number; removed: number },
   warnings: string[],
-) {
+): HastElement[] {
   const slideRoot = part.doc.documentElement as unknown as XmlElement;
+  /** Speaker notes with no notes body to go in (the slide has no notes page yet). */
+  const newNotes: HastElement[] = [];
   const tree = path(slideRoot, 'cSld', 'spTree');
   const notesTree = part.notes ? path(part.notes.doc.documentElement as unknown as XmlElement, 'cSld', 'spTree') : undefined;
 
@@ -616,6 +688,13 @@ function writeSlide(
     plans.set(body, [...(plans.get(body) ?? []), planned]);
     last = { body, planned };
   };
+  // What each text body brought in (paragraph indexes), to place text that has no key of its own.
+  const broughtIn = new Map<string, Set<number>>();
+  for (const k of keys) {
+    const cut = k.lastIndexOf('/');
+    const body = k.slice(0, cut);
+    broughtIn.set(body, (broughtIn.get(body) ?? new Set()).add(Number(k.slice(cut + 1))));
+  }
   let lost = 0;
   for (const entry of content.entries) {
     if (entry.keys) {
@@ -634,6 +713,28 @@ function writeSlide(
         continue;
       }
     }
+    // Text without a key in a list or box that names its text body (e.g. bullets filled in by a Fill template node):
+    // it goes in that body, in the place of the first of its paragraphs not on the page any more.
+    const home = entry.body && entry.body.startsWith(`${number}/`) ? entry.body : undefined;
+    // Notes never go into the slide's own shapes.
+    if (entry.notes && !home) {
+      if (includeNotes) newNotes.push(entry.el);
+      continue;
+    }
+    if (home && last?.body !== home) {
+      const free = [...(broughtIn.get(home) ?? [])].sort((a, b) => a - b).find((i) => !used.has(`${home}/${i}`) && !content.entries.some((e) => e.keys?.includes(`${home}/${i}`)));
+      const any = [...(broughtIn.get(home) ?? [])].sort((a, b) => a - b);
+      if (free !== undefined) {
+        plan(`${home}/${free}`, contentOf(entry.el));
+        continue;
+      }
+      if (any.length) {
+        const planned: Planned = { index: any[any.length - 1], nodes: contentOf(entry.el), copy: true };
+        plans.set(home, [...(plans.get(home) ?? []), planned]);
+        last = { body: home, planned };
+        continue;
+      }
+    }
     if (!last) {
       lost++;
       continue;
@@ -646,12 +747,6 @@ function writeSlide(
 
   // Every text body that was brought in or is written to.
   const bodies = new Set([...keys.map((k) => k.slice(0, k.lastIndexOf('/'))), ...plans.keys()]);
-  const broughtIn = new Map<string, Set<number>>();
-  for (const k of keys) {
-    const cut = k.lastIndexOf('/');
-    const body = k.slice(0, cut);
-    broughtIn.set(body, (broughtIn.get(body) ?? new Set()).add(Number(k.slice(cut + 1))));
-  }
   const gone = new Set<string>();
   for (const body of bodies) {
     const [, shapeId, cell] = body.split('/');
@@ -676,7 +771,7 @@ function writeSlide(
   }
   // Pictures, tables, charts and SmartArt that are no longer on the page.
   for (const shape of shapes) {
-    if (!['picture', 'table', 'chart', 'smartart'].includes(shape.kind) || content.shapes.has(shape.key)) continue;
+    if (!['picture', 'media', 'table', 'chart', 'smartart'].includes(shape.kind) || content.shapes.has(shape.key)) continue;
     // (Only blocks that were brought in are listed: a picture left out with a warning never was.)
     gone.add(shape.key.split('/')[1]);
   }
@@ -687,6 +782,33 @@ function writeSlide(
       counts.removed++;
     }
   }
+  return newNotes;
+}
+
+/** New notes paragraphs at the end of a notes page's body (its empty paragraphs go). False when it has no body. */
+function writeNotesBody(pkg: Package, notes: XmlDocument, paragraphs: string[]): boolean {
+  const body = Array.from(notes.getElementsByTagNameNS(NS.p, 'sp')).find((sp) => {
+    const ph = Array.from(sp.getElementsByTagNameNS(NS.p, 'ph'))[0];
+    return ph && (ph.getAttribute('type') === 'body' || (!ph.getAttribute('type') && ph.getAttribute('idx') === '1'));
+  });
+  const txBody = body && Array.from(body.getElementsByTagNameNS(NS.p, 'txBody'))[0];
+  if (!txBody) return false;
+  for (const p of Array.from(txBody.childNodes)) {
+    if (p.nodeType === 1 && (p as XmlElement).localName === 'p' && !(p.textContent ?? '').trim()) txBody.removeChild(p);
+  }
+  const fragment = pkg.parse(`<x xmlns:a="${NS.a}">${paragraphs.join('')}</x>`);
+  for (const p of Array.from(fragment.documentElement!.childNodes)) txBody.appendChild(notes.importNode(p, true));
+  return true;
+}
+
+/** A page paragraph as a notes paragraph (DrawingML), for a new notes page. */
+function notesParagraph(el: HastElement): string {
+  const runs = segmentsOf(contentOf(el)).map((s) => {
+    if ('br' in s) return '<a:br><a:rPr lang="en-US"/></a:br>';
+    const a = ['lang="en-US"', s.b && 'b="1"', s.i && 'i="1"', s.u && 'u="sng"', s.s && 'strike="sngStrike"', s.sup ? 'baseline="30000"' : s.sub ? 'baseline="-25000"' : '', 'dirty="0"'].filter(Boolean);
+    return `<a:r><a:rPr ${a.join(' ')}/><a:t>${escapeXml(s.text)}</a:t></a:r>`;
+  });
+  return `<a:p>${runs.join('')}</a:p>`;
 }
 
 function writeBody(
@@ -730,14 +852,14 @@ function writeBody(
 
 // ---------------------------------------------------------------------------------------------
 
-/** The document without the deck keys (`data-pptx`, `data-pptx-shape`), for pages: they only matter for write-back. */
+/** The document without the deck keys (`data-pptx`, `data-pptx-shape`, `data-pptx-body`), for pages: they only matter for write-back. */
 export function withoutDeckKeys(doc: CmsDocument): CmsDocument {
   let found = false;
   const strip = <T extends Root | ElementContent>(n: T): T => {
     if (n.type !== 'element' && n.type !== 'root') return n;
-    if (n.type === 'element' && ('dataPptx' in n.properties || 'dataPptxShape' in n.properties)) {
+    if (n.type === 'element' && ('dataPptx' in n.properties || 'dataPptxShape' in n.properties || 'dataPptxBody' in n.properties || 'dataPptxDeck' in n.properties)) {
       found = true;
-      const { dataPptx: _a, dataPptxShape: _b, ...properties } = n.properties;
+      const { dataPptx: _a, dataPptxShape: _b, dataPptxBody: _c, dataPptxDeck: _d, ...properties } = n.properties;
       return { ...n, properties, children: n.children.map(strip) } as T;
     }
     const children = (n.children as ElementContent[]).map(strip);

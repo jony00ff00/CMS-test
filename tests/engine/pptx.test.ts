@@ -7,7 +7,7 @@ import { PNG_BASE64, SAMPLE_DECK } from '../../src/samples';
 import { fixture } from './helpers';
 
 /** The HTML without the deck keys (`data-pptx`, `data-pptx-shape`), which have tests of their own. */
-const bare = (...args: Parameters<typeof serialize>) => serialize(...args).replace(/ data-pptx(?:-shape)?="[^"]*"/g, '');
+const bare = (...args: Parameters<typeof serialize>) => serialize(...args).replace(/ data-pptx(?:-shape|-body|-deck)?="[^"]*"/g, '');
 
 const sample = () => new Uint8Array(fixture('sample.pptx'));
 
@@ -76,7 +76,7 @@ describe('importing the sample deck', () => {
     );
     expect(doc.meta.pptx?.slides.find((s) => s.number === 6)).toMatchObject({ title: 'Hidden extra', hidden: true, included: false });
     expect(doc.meta.title).toBe(SAMPLE_DECK.title);
-    expect(doc.meta.warnings).toEqual(['Slide 15: a chart is shown as a table of its data']);
+    expect(doc.meta.warnings).toEqual([]);
   });
 
   it('brings tables (with merged cells), linked pictures and charts', async () => {
@@ -88,7 +88,9 @@ describe('importing the sample deck', () => {
     expect(id).toMatch(/^pptx-/);
     expect(doc.assets[id]).toMatchObject({ contentType: 'image/png', base64: PNG_BASE64 });
     expect(html).toContain(`<figure class="slide-picture"><a href="https://example.com/"><img src="asset:${id}" alt="Logo" width="192"></a></figure>`);
-    expect(html).toContain(
+    // Drawn from its data (an SVG picture as a background, not text), with its data as a table.
+    expect(html).toMatch(/<figure class="slide-chart"><div class="slide-chart-drawing" role="img" aria-label="Chart: Growth" style="aspect-ratio:640 \/ \d+;max-width:100%;background:url\(data:image\/svg\+xml,%3Csvg/);
+    expect(html.replace(/<div class="slide-chart-drawing"[^>]*><\/div>/, '')).toContain(
       '<figure class="slide-chart"><table><thead><tr><th></th><th>Gardens</th></tr></thead><tbody><tr><th>2024</th><td>3</td></tr><tr><th>2025</th><td>7</td></tr><tr><th>2026</th><td>12</td></tr></tbody></table><figcaption>Growth</figcaption></figure>',
     );
     // The picture works in the exported page.
@@ -300,7 +302,7 @@ describe('importing hand-made decks', () => {
     expect(doc.meta.warnings).toEqual([
       'Slide 1: a .emf picture was left out (browsers cannot show EMF images)',
       "Slide 1: a picture's file is missing from the deck",
-      'Slide 1: a video is not imported yet',
+      'Slide 1: a video without its file was left out',
       'Slide 1: a picture linked from outside the file was left out',
       'Slide 1: an embedded object was left out',
     ]);
@@ -534,8 +536,9 @@ describe('the layout model (L1)', () => {
 
   it('marks every paragraph and block with where it is in the deck', async () => {
     const html = serialize(await importPptx(sample()));
-    expect(html).toContain('<h2 data-pptx="2/2/0">Getting started</h2><ul><li data-pptx="2/3/0">');
-    expect(html).toContain('<aside class="speaker-notes"><p data-pptx="2/n3/0">');
+    expect(html).toContain('<h2 data-pptx="2/2/0">Getting started</h2><ul data-pptx-body="2/3"><li data-pptx="2/3/0">');
+    expect(html).toContain('<aside class="speaker-notes" data-pptx-body="2/n3"><p data-pptx="2/n3/0">');
+    expect(html).toMatch(/<section class="slide" data-slide="2" data-layout="[^"]*" data-pptx-deck="[a-z0-9]{1,12}">/);
     expect(html).toContain('<table data-pptx-shape="13/14"><tbody><tr><td data-pptx="13/14/0,0/0">');
     expect(html).toContain('<figure data-pptx-shape="14/3" class="slide-picture">');
     // The keys are not text: the text index is the same as without them.

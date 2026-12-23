@@ -8,9 +8,10 @@ import type { Element as HastElement, ElementContent, Root } from 'hast';
 import type JSZipType from 'jszip';
 import { parseHtml } from './document';
 import { hashBytes } from './hash';
+import { chartSvg, readChart, svgDataUri } from './pptx-chart';
 import { DeckLook, FIT_TEXT, flipsOf, SlideLook, type LookMode, type ShapeLook, type Styler } from './pptx-deck-look';
 import type { ParaStyle } from './pptx-look';
-import { attr, boxOf, descendants, escapeHtml, groupPlace, kid, kids, path, PICTURE_TYPES, relId, relsPathOf, resolveTarget, toBase64, type Box, type Rel, type XmlElement } from './pptx-xml';
+import { attr, boxOf, deckId, descendants, escapeHtml, groupPlace, kid, kids, path, PICTURE_TYPES, relId, relsPathOf, resolveTarget, toBase64, type Box, type Rel, type XmlElement } from './pptx-xml';
 import type { Asset, CmsDocument, PptxContentMode, PptxLayout, PptxShapeInfo, PptxSlideInfo } from './types';
 
 export interface PptxOptions {
@@ -271,6 +272,8 @@ export async function importPptx(data: ArrayBuffer | Uint8Array, options: PptxOp
 
     const attrs = [`class="${['slide', ...look.sectionClasses()].join(' ')}"`, `data-slide="${number}"`];
     if (layout.name) attrs.push(`data-layout="${escapeHtml(layout.name)}"`);
+    // Which deck the slide came from, so a page with slides of several decks can be written into one.
+    attrs.push(`data-pptx-deck="${deckId(hash)}"`);
     if (hidden) attrs.push('data-hidden=""');
     const body: string[] = [];
     for (const shape of order(shapes)) body.push(renderShape(shape, keys));
@@ -278,7 +281,8 @@ export async function importPptx(data: ArrayBuffer | Uint8Array, options: PptxOp
     if (includeNotes) {
       const notesPart = [...slideRels.values()].find((r) => r.type === 'notesSlide')?.target;
       const notes = notesPart ? await readNotes(await xml(notesPart), await rels(notesPart), number) : [];
-      if (notes.some((p) => plain(p.html).trim())) body.push(`<aside class="speaker-notes">${renderParagraphs(notes, 'text', keys)}</aside>`);
+      const notesKey = notes.find((p) => p.key)?.key;
+      if (notes.some((p) => plain(p.html).trim())) body.push(`<aside class="speaker-notes"${notesKey ? ` data-pptx-body="${bodyKey(notesKey)}"` : ''}>${renderParagraphs(notes, 'text', keys)}</aside>`);
     }
     info.keys = keys;
     html.push(`<section ${attrs.join(' ')}>${body.join('')}</section>`);
@@ -376,8 +380,9 @@ async function readShapes(tree: XmlElement | undefined, ctx: SlideContext): Prom
         case 'pic': {
           const html = await readPicture(el, ctx);
           if (html) {
-            const boxClass = look.blockShape(el, 'picture', box, turns);
-            shapes.push({ kind: 'block', placeholder: !!phEl, ...position(ownXfrm), paragraphs: [], html: withClass(withShapeKey(html, key), boxClass), info: info('picture', phEl, attr(phEl, 'type')) });
+            const media = html.startsWith('<figure class="slide-media"');
+            const boxClass = look.blockShape(el, media ? 'media' : 'picture', box, turns);
+            shapes.push({ kind: 'block', placeholder: !!phEl, ...position(ownXfrm), paragraphs: [], html: withClass(withShapeKey(html, key), boxClass), info: info(media ? 'media' : 'picture', phEl, attr(phEl, 'type')) });
           }
           break;
         }
@@ -387,9 +392,12 @@ async function readShapes(tree: XmlElement | undefined, ctx: SlideContext): Prom
           const uri = attr(data, 'uri') ?? '';
           const kind: PptxShapeInfo['kind'] = kid(data, 'tbl') ? 'table' : uri.endsWith('/chart') ? 'chart' : uri.endsWith('/diagram') ? 'smartart' : 'other';
           if (html) {
-            const boxClass = look.blockShape(el, kind, box, turns);
+            // SmartArt as on the slide: drawn from its saved drawing, when the deck has one.
+            const drawing = kind === 'smartart' && look.deck.mode === 'slide' ? await smartArtDrawing(data, ctx) : undefined;
+            const boxClass = [look.blockShape(el, kind, box, turns), drawing ? 'pptx-drawn' : undefined].filter(Boolean).join(' ');
             shapes.push({ kind: 'block', placeholder: !!phEl, ...position(ownXfrm), paragraphs: [], html: withClass(withShapeKey(html, key), boxClass), info: info(kind, phEl, attr(phEl, 'type')) });
-          }
+            if (drawing) shapes.push({ kind: 'deco', y: Infinity, x: 0, paragraphs: [], html: look.smartArtDrawing(drawing.root, box, drawing.rels) });
+          } else if (kind === 'smartart') ctx.warnings.push(`Slide ${ctx.slide}: SmartArt has no text and was left out`);
           break;
         }
         default:
@@ -422,10 +430,7 @@ const withShapeKey = (html: string, key: string) => html.replace(/^<(\w+)/, `<$1
 async function readPicture(pic: XmlElement, ctx: SlideContext): Promise<string | undefined> {
   const props = path(pic, 'nvPicPr', 'cNvPr');
   const nvPr = path(pic, 'nvPicPr', 'nvPr');
-  if (kid(nvPr, 'videoFile') || kid(nvPr, 'audioFile') || kids(path(nvPr, 'extLst')).some((e) => descendants(e, 'media').length)) {
-    ctx.warnings.push(`Slide ${ctx.slide}: a ${kid(nvPr, 'audioFile') ? 'sound' : 'video'} is not imported yet`);
-    return undefined;
-  }
+  if (kid(nvPr, 'videoFile') || kid(nvPr, 'audioFile') || kid(nvPr, 'quickTimeFile') || descendants(path(nvPr, 'extLst'), 'media').length) return readMedia(pic, nvPr, ctx);
   const rel = ctx.rels.get(relId(path(pic, 'blipFill', 'blip'), 'embed') ?? '');
   if (!rel || rel.external) {
     ctx.warnings.push(`Slide ${ctx.slide}: a picture ${rel?.external ? 'linked from outside the file' : 'without image data'} was left out`);
@@ -453,6 +458,66 @@ async function readPicture(pic: XmlElement, ctx: SlideContext): Promise<string |
   return `<figure class="slide-picture">${img}</figure>`;
 }
 
+const MEDIA_TYPES: Record<string, string> = {
+  mp4: 'video/mp4', m4v: 'video/mp4', mov: 'video/quicktime', webm: 'video/webm', ogv: 'video/ogg',
+  mp3: 'audio/mpeg', m4a: 'audio/mp4', wav: 'audio/wav', ogg: 'audio/ogg', oga: 'audio/ogg', aac: 'audio/aac',
+};
+
+/**
+ * A video or sound (PowerPoint L7): an HTML `<video>` / `<audio>` with its file as an asset (once per file) and the
+ * picture PowerPoint shows before it plays as the poster. Linked from the web: played from its address. The deck keeps
+ * it as it is when written back.
+ */
+async function readMedia(pic: XmlElement, nvPr: XmlElement | undefined, ctx: SlideContext): Promise<string | undefined> {
+  const media = descendants(path(nvPr, 'extLst'), 'media')[0];
+  const file = kid(nvPr, 'videoFile') ?? kid(nvPr, 'audioFile') ?? kid(nvPr, 'quickTimeFile');
+  const rel = ctx.rels.get(relId(media, 'embed') ?? '') ?? ctx.rels.get(relId(file, 'link') ?? '');
+  const ext = rel?.target.split(/[?#]/)[0].split('.').pop()?.toLowerCase() ?? '';
+  const audio = file?.localName === 'audioFile' || (MEDIA_TYPES[ext] ?? '').startsWith('audio/');
+  const what = audio ? 'sound' : 'video';
+  let src: string | undefined;
+  if (rel?.external) {
+    if (/^https?:/i.test(rel.target)) src = rel.target;
+    else {
+      ctx.warnings.push(`Slide ${ctx.slide}: a ${what} linked from a file on a computer was left out`);
+      return undefined;
+    }
+  } else if (rel) {
+    const type = MEDIA_TYPES[ext];
+    if (!type) {
+      ctx.warnings.push(`Slide ${ctx.slide}: a .${ext} ${what} was left out (browsers cannot play ${ext.toUpperCase()} files)`);
+      return undefined;
+    }
+    const data = await ctx.bytes(rel.target);
+    if (!data) {
+      ctx.warnings.push(`Slide ${ctx.slide}: a ${what}'s file is missing from the deck`);
+      return undefined;
+    }
+    const id = `pptx-${hashBytes(data)}`;
+    ctx.assets[id] ??= { id, contentType: type, base64: toBase64(data) };
+    src = `asset:${id}`;
+  } else {
+    ctx.warnings.push(`Slide ${ctx.slide}: a ${what} without its file was left out`);
+    return undefined;
+  }
+  // The picture shown before it plays.
+  let poster = '';
+  const blip = ctx.rels.get(relId(path(pic, 'blipFill', 'blip'), 'embed') ?? '');
+  const posterType = blip && !blip.external ? PICTURE_TYPES[blip.target.split('.').pop()?.toLowerCase() ?? ''] : undefined;
+  const posterData = posterType ? await ctx.bytes(blip!.target) : undefined;
+  if (posterType && posterData) {
+    const id = `pptx-${hashBytes(posterData)}`;
+    ctx.assets[id] ??= { id, contentType: posterType, base64: toBase64(posterData) };
+    poster = ` poster="asset:${id}"`;
+  }
+  const props = path(pic, 'nvPicPr', 'cNvPr');
+  const label = attr(props, 'descr') || attr(props, 'title');
+  const aria = label ? ` aria-label="${escapeHtml(label)}"` : '';
+  return audio
+    ? `<figure class="slide-media"><audio src="${escapeHtml(src)}" controls${aria}></audio></figure>`
+    : `<figure class="slide-media"><video src="${escapeHtml(src)}" controls playsinline preload="metadata"${poster}${aria}></video></figure>`;
+}
+
 /** Tables, charts (as a table of their data), SmartArt (as a list); other objects are reported. */
 async function readGraphicFrame(frame: XmlElement, ctx: SlideContext, key: string): Promise<string | undefined> {
   const data = path(frame, 'graphic', 'graphicData');
@@ -461,19 +526,37 @@ async function readGraphicFrame(frame: XmlElement, ctx: SlideContext, key: strin
   if (uri.endsWith('/chart')) {
     const part = ctx.rels.get(relId(kid(data, 'chart')) ?? '')?.target;
     const chart = part ? await ctx.xml(part) : undefined;
-    const html = chart ? renderChart(chart) : undefined;
-    ctx.warnings.push(`Slide ${ctx.slide}: a chart ${html ? 'is shown as a table of its data' : 'could not be read and was left out'}`);
+    const ext = path(frame, 'xfrm', 'ext');
+    const size = { cx: Number(attr(ext, 'cx') ?? 0) || 6096000, cy: Number(attr(ext, 'cy') ?? 0) || 3429000 };
+    const html = chart ? renderChart(chart, { size, palette: ctx.look.accents(), drawn: ctx.look.deck.mode === 'slide' }) : undefined;
+    if (!html) ctx.warnings.push(`Slide ${ctx.slide}: a chart could not be read and was left out`);
     return html;
   }
   if (uri.endsWith('/diagram')) {
     const part = ctx.rels.get(relId(kid(data, 'relIds'), 'dm') ?? '')?.target;
     const model = part ? await ctx.xml(part) : undefined;
     const html = model ? renderSmartArt(model, part ? await ctx.partRels(part) : new Map()) : undefined;
-    ctx.warnings.push(`Slide ${ctx.slide}: SmartArt ${html ? 'is shown as a list of its text' : 'has no text and was left out'}`);
+    if (html && ctx.look.deck.mode !== 'slide') ctx.warnings.push(`Slide ${ctx.slide}: SmartArt is shown as a list of its text`);
     return html;
   }
   ctx.warnings.push(`Slide ${ctx.slide}: an embedded object was left out`);
   return undefined;
+}
+
+/** SmartArt's saved drawing (the shapes PowerPoint drew last), found from its data part, with its relationships. */
+async function smartArtDrawing(data: XmlElement | undefined, ctx: SlideContext): Promise<{ root: XmlElement; rels: Map<string, Rel> } | undefined> {
+  const modelPart = ctx.rels.get(relId(kid(data, 'relIds'), 'dm') ?? '')?.target;
+  const model = modelPart ? await ctx.xml(modelPart) : undefined;
+  const ext = descendants(kid(model, 'extLst'), 'dataModelExt')[0];
+  const byId = ctx.rels.get(attr(ext, 'relId') ?? '');
+  const drawings = [...ctx.rels.values()].filter((r) => r.type === 'diagramDrawing');
+  const part = (byId?.type === 'diagramDrawing' ? byId : drawings.length === 1 ? drawings[0] : undefined)?.target;
+  const root = part ? await ctx.xml(part) : undefined;
+  if (!part || !root) {
+    ctx.warnings.push(`Slide ${ctx.slide}: SmartArt has no saved drawing, so it is shown as a list of its text`);
+    return undefined;
+  }
+  return { root, rels: await ctx.partRels(part) };
 }
 
 interface TableLook {
@@ -520,7 +603,11 @@ function renderTable(tbl: XmlElement, rels: Map<string, Rel>, key: string, look:
 const texts = (el: XmlElement | undefined) => descendants(el, 't').map((t) => t.textContent ?? '').join('');
 
 /** A chart's title and cached data (categories × series) as a table. */
-function renderChart(chartSpace: XmlElement): string | undefined {
+/**
+ * A chart: drawn from its cached data (an SVG picture as a CSS background, so its labels are not text), with a table
+ * of the data and its title as the caption (the page's text, for selectors and screen readers).
+ */
+function renderChart(chartSpace: XmlElement, opts: { size: { cx: number; cy: number }; palette: string[]; drawn: boolean }): string | undefined {
   const chart = kid(chartSpace, 'chart');
   const title = texts(kid(chart, 'title')).trim();
   const series = descendants(kid(chart, 'plotArea'), 'ser');
@@ -537,8 +624,17 @@ function renderChart(chartSpace: XmlElement): string | undefined {
   const rows = Array.from({ length: count }, (_, i) =>
     `<tr><th>${escapeHtml(cats.get(i) ?? String(i + 1))}</th>${values.map((v) => `<td>${escapeHtml(v.get(i) ?? '')}</td>`).join('')}</tr>`,
   );
+  const data = readChart(chartSpace);
+  let drawing = '';
+  if (data) {
+    const width = 640;
+    const height = Math.round((width * opts.size.cy) / opts.size.cx);
+    const palette = opts.palette.length ? opts.palette : ['#4472c4', '#ed7d31', '#a5a5a5', '#ffc000', '#5b9bd5', '#70ad47'];
+    const uri = svgDataUri(chartSvg(data, width, height, palette, opts.drawn));
+    drawing = `<div class="slide-chart-drawing" role="img" aria-label="${escapeHtml(title ? `Chart: ${title}` : 'Chart')}" style="aspect-ratio:${width} / ${height};max-width:100%;background:url(${uri}) center / contain no-repeat"></div>`;
+  }
   return (
-    `<figure class="slide-chart"><table><thead><tr><th></th>${names.map((n) => `<th>${escapeHtml(n)}</th>`).join('')}</tr></thead>` +
+    `<figure class="slide-chart">${drawing}<table><thead><tr><th></th>${names.map((n) => `<th>${escapeHtml(n)}</th>`).join('')}</tr></thead>` +
     `<tbody>${rows.join('')}</tbody></table>${title ? `<figcaption>${escapeHtml(title)}</figcaption>` : ''}</figure>`
   );
 }
@@ -657,8 +753,12 @@ function renderShape(shape: Shape, keys: string[]): string {
   }
   const inner = renderParagraphs(shape.paragraphs, shape.kind === 'subtitle' ? 'subtitle' : 'text', keys, shape.look?.styler);
   // As on the slide: the shape's paragraphs in one box.
-  return shape.look?.box ? `<div class="${shape.look.box}">${inner}</div>` : inner;
+  const key = shape.paragraphs.find((p) => p.key)?.key;
+  return shape.look?.box ? `<div class="${shape.look.box}"${key ? ` data-pptx-body="${bodyKey(key)}"` : ''}>${inner}</div>` : inner;
 }
+
+/** The text body a paragraph key belongs to: "3/7/2" → "3/7" (a table cell's "3/7/0,1/2" → "3/7/0,1"). */
+const bodyKey = (key: string) => key.slice(0, key.lastIndexOf('/'));
 
 /** Paragraphs as <p>, and runs of list paragraphs as nested <ul> / <ol> by level. */
 function renderParagraphs(paragraphs: Paragraph[], kind: 'text' | 'subtitle', keys?: string[], styler?: Styler): string {
@@ -669,6 +769,9 @@ function renderParagraphs(paragraphs: Paragraph[], kind: 'text' | 'subtitle', ke
     return ` data-pptx="${p.key}"`;
   };
   const classAttr = (...cls: (string | undefined)[]) => (cls.some(Boolean) ? ` class="${cls.filter(Boolean).join(' ')}"` : '');
+  // A list says which text body it belongs to, so text that takes the place of its items (e.g. filled in by a Fill
+  // template node, without keys) is written back into the same shape.
+  const bodyAttr = (p: Paragraph) => (p.key ? ` data-pptx-body="${bodyKey(p.key)}"` : '');
   // Open lists, innermost last: each has its tag, its level, the indent of the item it is in, and its current item's.
   const open: { tag: 'ul' | 'ol'; level: number; parentMarL: number; marL: number }[] = [];
   const closeTo = (level: number) => {
@@ -696,7 +799,7 @@ function renderParagraphs(paragraphs: Paragraph[], kind: 'text' | 'subtitle', ke
     } else {
       // A deeper level (or the first item): a new list, inside the open item when there is one.
       const parentMarL = current?.marL ?? 0;
-      out.push(`<${tag}><li${classAttr(styler?.paraClass(p.style, { list: true, parentMarL }))}${keyAttr(p)}>${p.html}`);
+      out.push(`<${tag}${bodyAttr(p)}><li${classAttr(styler?.paraClass(p.style, { list: true, parentMarL }))}${keyAttr(p)}>${p.html}`);
       open.push({ tag, level: p.level, parentMarL, marL });
     }
   }

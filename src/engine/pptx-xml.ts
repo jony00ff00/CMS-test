@@ -103,3 +103,13 @@ export function toBase64(bytes: Uint8Array): string {
   for (let i = 0; i < bytes.length; i += 8192) parts.push(String.fromCharCode(...bytes.subarray(i, i + 8192)));
   return btoa(parts.join(''));
 }
+
+export function fromBase64(text: string): Uint8Array {
+  const binary = atob(text);
+  const out = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i++) out[i] = binary.charCodeAt(i);
+  return out;
+}
+
+/** The short deck id slides carry in `data-pptx-deck` (the start of the deck's content hash). */
+export const deckId = (hash: string) => hash.replace(/[^a-z0-9]/gi, '').slice(0, 12).toLowerCase();

@@ -211,7 +211,7 @@ export function describeProject(graph: Graph, results: Results, files: Record<st
   const counts = new Map<string, number>();
   for (const p of pages) counts.set(p.fileName, (counts.get(p.fileName) ?? 0) + 1);
   for (const page of pages) {
-    if ((counts.get(page.fileName) ?? 0) > 1) page.fileName = page.fileName.replace(/((\.slides)?\.html|\.edited\.json)$/, `-${slug(page.name)}$1`);
+    if ((counts.get(page.fileName) ?? 0) > 1) page.fileName = page.fileName.replace(/((\.slides)?\.html|\.edited\.json|(\.edited)?\.pptx)$/, `-${slug(page.name)}$1`);
   }
   const pageGroups = groupPages(outputs);
 
@@ -707,7 +707,7 @@ export function pageFileName(output: GraphNode, sourceName: string | undefined, 
   const variant = outputVariant(output);
   const suffix = variant ? `-${variant.toLowerCase().replace(/\s+/g, '-')}` : '';
   if (format === 'json') return `${base}${suffix}.edited.json`;
-  if (format === 'pptx') return `${base}${suffix}.edited.pptx`;
+  if (format === 'pptx') return `${base}${suffix}${(output.config as OutputConfig).template ? '' : '.edited'}.pptx`;
   return `${base}${suffix}${format === 'slides' ? '.slides' : ''}.html`;
 }
 

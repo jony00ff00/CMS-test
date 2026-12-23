@@ -51,7 +51,9 @@ describe('writing a deck back (L2)', () => {
     const doc = await load();
     const { out, doc: again } = await roundTrip(doc);
     expect([out.changed, out.added, out.removed, out.slidesRemoved, out.slidesCopied]).toEqual([0, 0, 0, 0, 0]);
-    expect(serialize(again)).toBe(serialize(doc));
+    // (The written deck is another file, so its slides carry another deck id.)
+    const noDeck = (d: CmsDocument) => serialize(d).replace(/ data-pptx-deck="[^"]*"/g, '');
+    expect(noDeck(again)).toBe(noDeck(doc));
     expect(out.slides).toBe(15);
   });
 
@@ -197,5 +199,19 @@ describe('the Output’s .pptx format', () => {
     const result = await new GraphEvaluator(nodeRegistry).evaluate(graph('pptx', 'text'), { files });
     expect(result.results.out.status).toBe('error');
     expect(result.results.out.message).toMatch(/Full slides with layout/);
+  });
+});
+
+describe('text without keys goes into its own text box (L6, Fill template into a deck)', () => {
+  it('fills the body shape a list came from, never the title', async () => {
+    const doc = await load();
+    const list = all(slideEl(doc, 2)).find((e) => e.tagName === 'ul')!;
+    // As a Fill template slot does: the list's items replaced by new ones, without their keys.
+    list.children = [el('li', [text('Water the seedlings')]), el('li', [text('Label every row')]), el('li', [text('Keep a diary')])];
+    const { out, doc: again } = await roundTrip(doc);
+    expect(out.warnings).toEqual([]);
+    const slide2 = serialize(withoutDeckKeys({ ...again, tree: { type: 'root', children: [slideEl(again, 2)] } }));
+    expect(slide2).toContain('<h2>Getting started</h2><ul><li>Water the seedlings</li><li>Label every row</li><li>Keep a diary</li></ul>');
+    expect(byKey(again, '2/3/2')).toBeTruthy();
   });
 });

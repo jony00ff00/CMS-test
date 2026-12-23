@@ -3,6 +3,7 @@ import { serialize } from '../document';
 import type { NodeDefinition, NodeOutput } from '../graph';
 import { exportJson } from '../json-export';
 import { exportPptx, pptxExportBlocker, withoutDeckKeys } from '../pptx-export';
+import { buildFromTemplate } from '../pptx-template';
 import { toSlideDeck } from '../slide-deck';
 import type { CmsDocument } from '../types';
 
@@ -27,6 +28,12 @@ export interface OutputConfig {
   /** Do not offer the page for download while a node before it has problems (it is still shown). */
   strict?: boolean;
   /**
+   * PowerPoint only: a slide template (.pptx / .potx) to make a new deck from: the document's slides (or a slide at
+   * each top-level heading) in the template's layouts (see pptx-template.ts). Without one, a document from a deck is
+   * written back into that deck.
+   */
+  template?: { fileId: string; name?: string };
+  /**
    * The page variant this Output makes (e.g. "interactive"): nodes before it use their settings for this variant
    * (see variants.ts). Empty: their own settings.
    */
@@ -46,20 +53,51 @@ export const output: NodeDefinition<OutputConfig> = {
   ],
   defaultConfig: () => ({ format: 'html', fullDocument: true, inlineAssets: true }),
   gathersProblems: true,
+  dependencies: (config, ctx) => (config.format === 'pptx' && config.template?.fileId ? (ctx.files[config.template.fileId]?.hash ?? 'missing') : undefined),
   mergePorts: (config) => ((config.combine ?? 'merge') === 'merge' ? ['document'] : undefined),
   async evaluate(inputs, config, ctx): Promise<NodeOutput> {
     const docs = inputs.document as CmsDocument[];
     const doc = combineDocuments(docs);
     // The deck keys only matter for writing back into a .pptx: pages go without them.
     const shown = withoutDeckKeys(doc);
+    if (config.format === 'pptx' && config.template?.fileId) {
+      const file = ctx.files[config.template.fileId];
+      if (!file || typeof file.data === 'string') throw new Error('The slide template is no longer in the project: choose it again');
+      const name = file.name ?? config.template.name ?? 'the template';
+      const result = await buildFromTemplate(shown, file.data as Uint8Array, name);
+      const html = serialize(shown, { fullDocument: true, inlineAssets: config.inlineAssets ?? true });
+      return {
+        outputs: { html, pptx: result.data, document: doc, result: doc },
+        warnings: result.warnings,
+        info: {
+          format: 'pptx',
+          fileName: (doc.meta.fileName ?? 'document').replace(/\.[^.]+$/, '') + '.pptx',
+          template: name,
+          slides: result.slides,
+          layouts: Object.entries(result.layouts)
+            .map(([layout, n]) => `${layout} × ${n}`)
+            .join(', '),
+          pictures: result.pictures,
+          tables: result.tables,
+          bytes: result.data.length,
+        },
+      };
+    }
     if (config.format === 'pptx') {
-      if (docs.length > 1 && !doc.meta.pptx) throw new Error('A .pptx is written back into one deck, so connect only one document to this Output');
+      if (!doc.meta.pptx) throw new Error('This document does not come from a PowerPoint deck: choose a slide template (.pptx) to make a deck from it');
+      if (docs.some((d) => !d.meta.pptx)) throw new Error('Only decks can be written into a deck: choose a slide template to make a new deck from these documents');
       const blocker = pptxExportBlocker(doc);
       if (blocker) throw new Error(blocker);
       const source = doc.meta.pptx!.source!;
       const file = Object.values(ctx.files).find((f) => f.hash === source.hash && typeof f.data !== 'string');
       if (!file) throw new Error(`The deck ${source.name} is no longer in the project: choose it again in its Document Source`);
-      const result = await exportPptx(doc, file.data as Uint8Array);
+      // Other decks the page's slides may come from (several Document Sources, or slides copied from another deck).
+      const decks = Object.fromEntries(
+        Object.values(ctx.files)
+          .filter((f) => typeof f.data !== 'string' && f.hash !== source.hash && /\.pptx$/i.test(f.name))
+          .map((f) => [f.hash, { name: f.name, data: f.data as Uint8Array }]),
+      );
+      const result = await exportPptx(doc, file.data as Uint8Array, { decks });
       const html = serialize(shown, { fullDocument: true, inlineAssets: config.inlineAssets ?? true });
       return {
         outputs: { html, pptx: result.data, document: doc, result: doc },
@@ -73,6 +111,8 @@ export const output: NodeDefinition<OutputConfig> = {
           removed: result.removed,
           slidesRemoved: result.slidesRemoved,
           slidesCopied: result.slidesCopied,
+          slidesFromOtherDecks: result.slidesFromOtherDecks,
+          notesAdded: result.notesAdded,
           bytes: result.data.length,
         },
       };

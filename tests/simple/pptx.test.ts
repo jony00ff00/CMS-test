@@ -42,6 +42,22 @@ describe('decks in the Simple view', () => {
     expect(content.content).toBeInstanceOf(Uint8Array);
   });
 
+  it('saves a Word page as a new deck from a slide template', async () => {
+    const word = storeFile('notes.docx', fixture('sample.docx'));
+    const template = storeFile('brand.pptx', fixture('template.pptx'));
+    const store = createEditorStore({ evaluateDelay: 1, storage: null });
+    const graph = startOneDocument(word);
+    const output = graph.nodes.find((n) => n.type === 'output')!;
+    store.getState().applyGraph(setPageOptions(graph, output.id, { format: 'pptx', template: { fileId: template.id, name: template.name } }), [word, template]);
+    await store.getState().whenIdle();
+    const result = store.getState().baseResults[output.id];
+    expect(result.status).toBe('ok');
+    expect(result.info).toMatchObject({ template: 'brand.pptx', slides: 3 });
+    const node = store.getState().graph.nodes.find((n) => n.id === output.id)!;
+    expect(pageFileName(node, 'notes.docx', 'pptx')).toBe('notes.pptx');
+    expect(pageContent(result, 'pptx')!.content).toBeInstanceOf(Uint8Array);
+  });
+
   it('the node editor keeps the bring-in choice with the file, and other slide settings', async () => {
     const store = createEditorStore({ evaluateDelay: 1, storage: null });
     store.getState().applyGraph(addDocument({ nodes: [], edges: [] }, deck()).graph, [deck()]);

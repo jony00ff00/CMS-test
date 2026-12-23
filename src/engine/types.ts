@@ -51,7 +51,7 @@ export interface PptxShapeInfo {
   /** "<slide>/<shape id>", as in the `data-pptx` / `data-pptx-shape` attributes. */
   key: string;
   name?: string;
-  kind: 'title' | 'subtitle' | 'body' | 'text' | 'picture' | 'table' | 'chart' | 'smartart' | 'other';
+  kind: 'title' | 'subtitle' | 'body' | 'text' | 'picture' | 'media' | 'table' | 'chart' | 'smartart' | 'other';
   placeholder?: { type?: string; idx?: string };
   x: number;
   y: number;

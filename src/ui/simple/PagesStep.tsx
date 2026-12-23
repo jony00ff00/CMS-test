@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { Element, Root } from 'hast';
-import { caretTarget, insertionPointAt, INSERT_MARKER_CSS, markInsertionPoint, serialize, type CmsDocument, type OutputConfig } from '../../engine';
+import { caretTarget, insertionPointAt, INSERT_MARKER_CSS, markInsertionPoint, serialize, storeFile, type CmsDocument, type OutputConfig } from '../../engine';
 import { addPage, removePage, setPageOptions } from '../../simple/edit';
 import { pageContent, resultFor, type PageProblem, type ProjectSummary, type SimplePage } from '../../simple/model';
 import { editorStore, useEditor } from '../../store/editor-store';
@@ -300,27 +300,62 @@ function PagePreview({ page }: { page: SimplePage }) {
   );
 }
 
-/** For a page made from a deck brought in as full slides: save it as a web page, a slide show, or the deck itself. */
+/**
+ * Save as a web page, a slide show or a PowerPoint deck: written back into the deck a page came from (full slides),
+ * or a new deck in a slide template's design (any page).
+ */
 function DeckFormat({ page }: { page: SimplePage }) {
   const deck = useEditor((s) => {
     const doc = s.baseResults[page.outputId]?.outputs.document as CmsDocument | undefined;
     return doc?.meta.pptx ? (doc.meta.pptx.mode ?? 'slides') : undefined;
   });
-  if (!deck && page.format !== 'pptx') return null;
+  const template = useEditor((s) => (s.graph.nodes.find((n) => n.id === page.outputId)?.config as OutputConfig | undefined)?.template);
+  const set = (patch: Partial<OutputConfig>) => editorStore.getState().applyGraph(setPageOptions(editorStore.getState().graph, page.outputId, patch));
+  const value = page.format === 'pptx' && (template || deck !== 'slides') ? 'template' : page.format;
+  const chooseTemplate = async (file: File) => {
+    const stored = storeFile(file.name, new Uint8Array(await file.arrayBuffer()));
+    const state = editorStore.getState();
+    state.applyGraph(setPageOptions(state.graph, page.outputId, { format: 'pptx', template: { fileId: stored.id, name: file.name } }), [stored]);
+  };
   return (
-    <label className="slides-field">
-      Save as
-      <select
-        aria-label="Save as"
-        value={page.format}
-        onChange={(e) => editorStore.getState().applyGraph(setPageOptions(editorStore.getState().graph, page.outputId, { format: e.target.value as OutputConfig['format'] }))}
-      >
-        <option value="html">Web page</option>
-        <option value="slides">Slide show (web page)</option>
-        <option value="pptx" disabled={deck !== 'slides'}>
-          PowerPoint deck (.pptx){deck !== 'slides' ? ': needs full slides' : ''}
-        </option>
-      </select>
-    </label>
+    <>
+      <label className="slides-field">
+        Save as
+        <select
+          aria-label="Save as"
+          value={value}
+          onChange={(e) => {
+            const v = e.target.value;
+            if (v === 'template') set({ format: 'pptx' });
+            else set({ format: v as OutputConfig['format'], template: undefined });
+          }}
+        >
+          <option value="html">Web page</option>
+          <option value="slides">Slide show (web page)</option>
+          {deck && (
+            <option value="pptx" disabled={deck !== 'slides'}>
+              PowerPoint: the same deck with the changes{deck !== 'slides' ? ' (needs full slides)' : ''}
+            </option>
+          )}
+          <option value="template">PowerPoint: a new deck from a slide template</option>
+        </select>
+      </label>
+      {value === 'template' && (
+        <label className="button small-button">
+          {template ? `Template: ${template.name ?? 'template.pptx'} (change…)` : 'Choose a slide template…'}
+          <input
+            type="file"
+            className="visually-hidden"
+            aria-label="Slide template"
+            accept=".pptx,.potx"
+            onChange={(e) => {
+              const file = e.target.files?.[0];
+              e.target.value = '';
+              if (file) void chooseTemplate(file);
+            }}
+          />
+        </label>
+      )}
+    </>
   );
 }
