@@ -64,7 +64,7 @@ test('resize with the keyboard', async ({ page }) => {
   await page.keyboard.press('Home');
   await expect(resizer(page)).toHaveAttribute('aria-valuenow', '260');
   await page.keyboard.press('End');
-  await expect(resizer(page)).toHaveAttribute('aria-valuenow', '1200'); // window width 1920 − 720
+  await expect(resizer(page)).toHaveAttribute('aria-valuenow', '1140'); // window width 1920 − 780
 });
 
 test('open the preview in its own window, keep editing, and bring it back', async ({ page }) => {

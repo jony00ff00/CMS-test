@@ -3,7 +3,7 @@ import { isPortrait, layoutMode } from '../panels';
 
 export const PREVIEW_WIDTH = { default: 440, min: 260 };
 /** Leave room for the canvas and the other sidebars (upright: for the inspector next to it in the dock). */
-const maxWidth = () => Math.max(PREVIEW_WIDTH.min, innerWidth - (isPortrait() ? 280 : 720));
+const maxWidth = () => Math.max(PREVIEW_WIDTH.min, innerWidth - (isPortrait() ? 280 : 780));
 export const clampWidth = (w: number) => Math.round(Math.min(maxWidth(), Math.max(PREVIEW_WIDTH.min, w)));
 
 /**

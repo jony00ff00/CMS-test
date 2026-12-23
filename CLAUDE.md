@@ -410,7 +410,8 @@ Snippet nodes wrap or add to those parts, and Output previews or exports the res
   `node-cms:minimised-panels`; `MinimiseButton` in each panel's header). Layout: four columns, palette · canvas ·
   inspector · preview (the preview is the rightmost sidebar). A minimised palette or inspector is replaced by a
   36 px `PanelRail` (the inspector's shows the selected node); grid widths come from `--palette-width` /
-  `--inspector-width` / `--preview-width`. A minimised preview stays mounted (it may be showing in its own window)
+  `--inspector-width` (400 px, wide enough for every node's settings; its header buttons wrap under a long title,
+  e2e `inspector-width.spec.ts`) / `--preview-width`. A minimised preview stays mounted (it may be showing in its own window)
   as a 36 px strip (`RailButton`, noting "in its own window"); while it is in its own window the column is 240 px.
   The canvas is a size container: below 1100 px wide the project toolbar moves under the example buttons (and the Nodes | Simple switch).
 - Upright windows (`PORTRAIT_QUERY` `(max-aspect-ratio: 1/1)`, `useLayoutMode()` in `panels.tsx`: `wide` | `portrait` |
@@ -496,7 +497,7 @@ Snippet nodes wrap or add to those parts, and Output previews or exports the res
   the engine's text index from the DOM using `BLOCK_TAGS`, so selections come back as engine text offsets
   (an e2e test checks the two agree for HTML, .docx, JSON and .pptx). Elements marked `data-cms-preview` are ignored.
 - The preview sidebar can be resized (`PreviewResizer` on its left edge: drag with pointer capture so the iframe
-  does not swallow the pointer, ←/→ (left: wider), Home / End, double-click resets; 260 px to window width − 720,
+  does not swallow the pointer, ←/→ (left: wider), Home / End, double-click resets; 260 px to window width − 780,
   default 440; remembered in localStorage `node-cms:preview-width`; `App` sets `--preview-width` on the grid) and opened in its own
   window (`preview-window.ts`: an about:blank window of the editor's origin, the editor's styles copied in,
   the preview rendered there with a React portal; still a sandboxed iframe inside). Messages from the

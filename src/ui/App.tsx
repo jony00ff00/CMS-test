@@ -138,7 +138,7 @@ export function App() {
       : ({
           '--preview-width': previewWidth,
           '--palette-width': minimised.palette ? 'var(--rail-width)' : '220px',
-          '--inspector-width': minimised.inspector ? 'var(--rail-width)' : '340px',
+          '--inspector-width': minimised.inspector ? 'var(--rail-width)' : '400px',
         } as CSSProperties)
   );
   const layout = portrait ? ` portrait${narrow ? ' narrow' : ''}${dockClosed ? ' dock-closed' : ''}${minimised.palette ? ' palette-closed' : ''}` : '';

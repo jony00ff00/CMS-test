@@ -55,7 +55,7 @@ input:focus, select:focus, textarea:focus, button:focus-visible { outline: 2px s
 .app {
   display: grid;
   --rail-width: 36px;
-  grid-template-columns: var(--palette-width, 220px) minmax(0, 1fr) var(--inspector-width, 340px) var(--preview-width, 440px);
+  grid-template-columns: var(--palette-width, 220px) minmax(0, 1fr) var(--inspector-width, 400px) var(--preview-width, 440px);
   grid-template-rows: minmax(0, 1fr);
   grid-template-areas: 'palette canvas inspector preview';
   height: 100%;
@@ -119,9 +119,10 @@ input:focus, select:focus, textarea:focus, button:focus-visible { outline: 2px s
 .canvas-empty p { margin: 0.25rem; }
 
 .inspector { grid-area: inspector; border-left: 1px solid var(--border); }
-.inspector-head { display: flex; align-items: baseline; gap: 0.5rem; margin-bottom: 0.75rem; }
-.inspector-head h2 { margin: 0; }
-.inspector-head-actions { margin-left: auto; display: flex; gap: 0.3rem; }
+/* The title and the buttons share a line while they fit; a long node id moves the buttons below it (never cut off). */
+.inspector-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0.4rem 0.5rem; margin-bottom: 0.75rem; }
+.inspector-head h2 { margin: 0; min-width: 0; overflow-wrap: anywhere; }
+.inspector-head-actions { margin-left: auto; display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 0.3rem; }
 /* Above every node and raised connection (a group's nodes and inner connections have a z-index; the label layer has
    none), so it can be clicked inside an expanded group too. Selected nodes are raised by 1000. */
 .edge-delete {
