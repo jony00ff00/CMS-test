@@ -60,6 +60,7 @@ export function UpdateChanges({ update, summary }: { update: UpdateSummary; summ
           <UpdateReport
             report={update.changes}
             found={update.found}
+            foundInCode={update.foundInCode}
             units={update.units}
             decisions={update.decisions}
             decide={decide}

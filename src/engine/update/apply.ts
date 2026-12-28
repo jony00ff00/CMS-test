@@ -7,6 +7,7 @@ import type { InsertionPoint } from '../insert';
 import type { CmsDocument, Selection } from '../types';
 import { clearOtherText, copyElement, fillText, hasKeptContent, insertNextTo, NEVER_REMOVE, ownBlock, slideContainer } from './add';
 import { diffVersions, type Change, type VersionDiff } from './diff';
+import { applyCodeEdits, codeEdit, codeStrings, locateInCode, type CodeEdit } from './code-text';
 import { locateUnits, pageOffset, pageText, type Location, type PageText } from './locate';
 import { normalizeText } from './normalize';
 import { documentUnits, shorten, slideName, type Unit } from './units';
@@ -41,6 +42,8 @@ export interface UpdateChange {
   message: string;
   /** A slide added or removed as a whole. */
   wholeSlide?: boolean;
+  /** Found in the page's code: a string in one of its scripts, which writes the text when the page runs. */
+  inCode?: boolean;
 }
 
 export interface UpdateDecision {
@@ -72,8 +75,10 @@ export interface UpdateResult {
   recognised: Selection;
   /** The new text the page got (changed and added), as a selection of the result (for the "Changes" view). */
   changed: Selection;
-  /** How many of the original's units were found in the page. */
+  /** How many of the original's units were found in the page (as text, or in its scripts' strings). */
   found: number;
+  /** Of those, how many only in its scripts' strings. */
+  foundInCode: number;
   units: number;
   unchanged: number;
   warnings: string[];
@@ -121,6 +126,11 @@ export function updateFromVersion(page: CmsDocument, original: CmsDocument, upda
     }
   });
   const OUTSIDE = 'Outside the selected part of the page: left as it is';
+  // Text the page's scripts write when it runs is not in its text: look for the rest in their strings (not when only a
+  // selected part of the page is changed: scripts are outside any selection).
+  const inCode = options.scope ? new Map() : locateInCode(codeStrings(copy, tree), a.units.filter((_, k) => !located[k]));
+  const codeEdits: CodeEdit[] = [];
+  const CODE = 'in the page’s code (a script writes it)';
 
   const edits: TextEdit[] = [];
   const removeBlocks: Element[] = [];
@@ -155,6 +165,26 @@ export function updateFromVersion(page: CmsDocument, original: CmsDocument, upda
     const loc = where.get(change.old);
     if (!loc && outside.has(change.old)) {
       changes.push({ ...base, status: 'not-in-page', message: OUTSIDE });
+      continue;
+    }
+    const code = loc ? undefined : inCode.get(change.old);
+    if (code) {
+      const found = { confidence: round(code.confidence), how: 'exact' as const, inCode: true };
+      if (code.confidence < minConfidence && decision !== 'apply') {
+        changes.push({ ...base, ...found, status: 'low-confidence', message: `Found only ${code.ambiguous ? 'in several places ' : 'roughly '}${CODE}: not changed` });
+      } else if (change.kind === 'removed') {
+        if (options.removed === 'report') {
+          changes.push({ ...base, ...found, status: 'skipped', message: 'Removed in the new version: left in the page (the node only reports removals)' });
+        } else if (decision === 'apply') {
+          codeEdits.push(codeEdit(code.piece, code.start, code.end, ''));
+          changes.push({ ...base, ...found, status: 'applied', message: `Emptied ${CODE}` });
+        } else {
+          changes.push({ ...base, ...found, status: 'conflict', message: `Removed, but it is ${CODE}: take it out there by hand, or apply to leave the text empty` });
+        }
+      } else {
+        codeEdits.push(codeEdit(code.piece, code.start, code.end, change.new.text));
+        changes.push({ ...base, ...found, status: 'applied', message: `Changed ${CODE}` });
+      }
       continue;
     }
     if (!loc) {
@@ -204,8 +234,16 @@ export function updateFromVersion(page: CmsDocument, original: CmsDocument, upda
     changes.push({ ...base, ...found, status: 'applied', message: loc.how === 'exact' ? 'Changed' : loc.how === 'moved' ? 'Changed (found elsewhere in the page)' : `Changed (found ${Math.round(loc.confidence * 100)}% sure)` });
   }
 
+  // New text right after (or, first in its group, before) text the page's scripts write belongs in the script too: it is
+  // not copied into the page's own text, unless a place was picked for it.
+  const toPlace = added.filter(({ change, report }) => {
+    const near = change.after ?? change.before;
+    if (!near || !inCode.has(near) || decisions[change.key]?.action === 'place') return true;
+    report.message = `New text next to text ${CODE}: add it there by hand`;
+    return false;
+  });
   // New text: where it goes is worked out on the page as it was (paths and offsets), then added last.
-  let insertions = planAdditions({ ix, text, diff, units: a.units, where, removedUnits, minConfidence, decisions, added });
+  let insertions = planAdditions({ ix, text, diff, units: a.units, where, removedUnits, minConfidence, decisions, added: toPlace });
   // Only a part of the page is changed: new text goes only inside it (next to the selected element itself is outside).
   if (options.scope) {
     const scope = options.scope;
@@ -226,8 +264,12 @@ export function updateFromVersion(page: CmsDocument, original: CmsDocument, upda
     }
   }
   removeElements(tree, removeBlocks);
+  if (codeEdits.length) {
+    const assets = applyCodeEdits(copy, codeEdits);
+    if (codeEdits.some((e) => e.owner.kind === 'asset')) copy.meta = { ...copy.meta, snippetAssets: assets };
+  }
 
-  const found = located.filter(Boolean).length;
+  const found = located.filter(Boolean).length + inCode.size;
   if (options.scope && !found) {
     warnings.push('None of the original’s text was found in the selected part of the page');
   } else if (!options.scope && a.units.length >= 5 && found / a.units.length < 0.3) {
@@ -263,6 +305,7 @@ export function updateFromVersion(page: CmsDocument, original: CmsDocument, upda
     recognised,
     changed,
     found,
+    foundInCode: inCode.size,
     units: a.units.length,
     unchanged: diff.unchanged,
     warnings,

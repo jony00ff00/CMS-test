@@ -58,7 +58,7 @@ export const updateNode: NodeDefinition<UpdateNodeConfig> = {
       warnings: [...warnings, ...r.warnings],
       problems: r.problems,
       info: {
-        changes: r.changes.length, applied, found: r.found, units: r.units, unchanged: r.unchanged,
+        changes: r.changes.length, applied, found: r.found, ...(r.foundInCode && { foundInCode: r.foundInCode }), units: r.units, unchanged: r.unchanged,
         ...(parts !== undefined && { pageParts: parts }),
         outside: r.changes.filter((c) => c.message.startsWith('Outside the selected part')).length,
       },

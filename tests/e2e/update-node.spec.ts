@@ -179,3 +179,44 @@ test('Update from new version takes a Selector at Page: only the selected part o
   await expect(inspector(page).getByRole('region', { name: 'Changes' })).toContainText('Outside the selected part of the page');
   await page.screenshot({ path: 'test-results/update-selector-page.png' });
 });
+
+test('Update from new version: text a page’s script writes is changed in the script', async ({ page }) => {
+  page.on('pageerror', (err) => {
+    throw err;
+  });
+  const pageHtml = `<h1>How brine reached the water</h1><p>Waste escaped through corroded wells.</p><ol id="steps"></ol>
+    <script>const STEPS = ['Mine pumps brine down 38 wells', 'Tap water turns salty'];
+    document.getElementById('steps').innerHTML = STEPS.map((s) => \`<li>\${s}</li>\`).join('');</script>`;
+  const version = (step: string) =>
+    `<section class="slide" data-slide="1"><h2>How brine reached the water</h2><p>Waste escaped through corroded wells.</p><p>Mine pumps brine down 38 wells</p><p>${step}</p></section>`;
+  const pageFile = storeFile('graphic.html', pageHtml, 'page-file');
+  const original = storeFile('march.html', version('Tap water turns salty'), 'original-file');
+  const updated = storeFile('april.html', version('Tap water turns brackish'), 'updated-file');
+  const graph = {
+    nodes: [
+      { id: 'page', type: 'documentSource', name: 'Graphic', config: { fileId: pageFile.id, html: { keepCode: true } }, position: { x: 0, y: 0 } },
+      { id: 'original', type: 'documentSource', name: 'March', config: { fileId: original.id }, position: { x: 0, y: 200 } },
+      { id: 'updated', type: 'documentSource', name: 'April', config: { fileId: updated.id }, position: { x: 0, y: 400 } },
+      { id: 'update', type: 'update', config: {}, position: { x: 340, y: 180 } },
+      { id: 'out', type: 'output', config: { format: 'html', fullDocument: true, inlineAssets: true }, position: { x: 680, y: 180 } },
+    ],
+    edges: [
+      { id: 'e1', source: 'page', sourcePort: 'document', target: 'update', targetPort: 'page' },
+      { id: 'e2', source: 'original', sourcePort: 'document', target: 'update', targetPort: 'original' },
+      { id: 'e3', source: 'updated', sourcePort: 'document', target: 'update', targetPort: 'updated' },
+      { id: 'e4', source: 'update', sourcePort: 'document', target: 'out', targetPort: 'document' },
+    ],
+  };
+  const file = toProjectFile({ graph, files: { [pageFile.id]: pageFile, [original.id]: original, [updated.id]: updated }, library: seedLibrary() });
+  await page.goto('/');
+  await page.getByLabel('Project file').setInputFiles({ name: 'graphic.node-cms.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(file)) });
+  await expect(node(page, 'update')).toContainText('1 of 1 change made');
+
+  await node(page, 'update').click();
+  await expect(inspector(page)).toContainText('4 of the original’s 4 pieces of text were recognised in the page, 2 of them in its code (text a script writes).');
+  await expect(inspector(page)).toContainText('Changed in the page’s code (a script writes it)');
+  await node(page, 'out').click();
+  await expect(preview(page).locator('#steps li').nth(1)).toHaveText('Tap water turns brackish');
+  await node(page, 'update').click();
+  await inspector(page).screenshot({ path: 'test-results/update-code-text.png' });
+});

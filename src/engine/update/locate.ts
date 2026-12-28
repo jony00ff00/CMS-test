@@ -67,6 +67,9 @@ export function locateUnits(page: PageText, units: Unit[]): (Location | undefine
       const r = raw(at, end);
       // A unit that is a whole block of the page counts more.
       const whole = isBlockEdge(page.raw, r.start, -1) && isBlockEdge(page.raw, r.end, 1);
+      // A short piece (a year, "Yes") inside longer text is no anchor: it would hold that text against the unit it
+      // belongs to. It can still be found between its neighbours below.
+      if (!whole && pat.length < MIN_FUZZY_LENGTH) continue;
       found.push({ unit: k, start: at, end, weight: pat.length * (whole ? 1.5 : 1) });
       if (found.length > MAX_CANDIDATES) return [];
     }
@@ -120,10 +123,11 @@ export function locateUnits(page: PageText, units: Unit[]): (Location | undefine
     if (we <= ws) continue;
     const win = P.slice(ws, we);
     // The same text in the window (a unit too common to anchor the order, e.g. "Yes"): the first one in order.
-    const exact = boundedIndexes(win, pat);
+    const exact = boundedIndexes(win, pat).filter((at) => free(ws + at, ws + at + pat.length));
     if (exact.length) {
       const s = ws + exact[0];
       out[k] = { unit: u, ...raw(s, s + pat.length), normStart: s, normEnd: s + pat.length, how: 'exact', confidence: exact.length === 1 ? 1 : 0.85, ...(exact.length > 1 && { ambiguous: true }) };
+      placed = taken();
       continue;
     }
     if (pat.length < MIN_FUZZY_LENGTH || win.length * Math.min(pat.length, 256) > MAX_FUZZY_WORK) continue;
@@ -134,7 +138,7 @@ export function locateUnits(page: PageText, units: Unit[]): (Location | undefine
     const s = ws + h.start;
     const e = ws + h.end;
     const confidence = Math.max(0, 1 - h.distance / Math.max(pat.length, e - s));
-    if (confidence < REPORT_CONFIDENCE || sharedWords(pat, P.slice(s, e)) < 0.5) continue;
+    if (confidence < REPORT_CONFIDENCE || sharedWords(pat, P.slice(s, e)) < 0.5 || !free(s, e)) continue;
     const far = hits.some((x) => Math.abs(x.start - h.start) > pat.length);
     out[k] = {
       unit: u,
@@ -146,6 +150,7 @@ export function locateUnits(page: PageText, units: Unit[]): (Location | undefine
       ...(far && { ambiguous: true }),
       align: alignText(pat, P.slice(s, e)),
     };
+    placed = taken();
   }
   return out;
 }

@@ -239,11 +239,19 @@ Snippet nodes wrap or add to those parts, and Output previews or exports the res
   the rest `removed` / `added` (`after` / `before`: neighbouring original units); `slideRemoved` / `slideAdded`; stable
   `key` per change (hash of kind, slide title, texts). `locate.ts`: `locateUnits(pageText(raw), units)`: exact
   candidates on word boundaries (a whole page block weighs 1.5×), the heaviest non-overlapping chain in unit order
-  (Fenwick tree), single out-of-order hits as `moved` (0.9), then the rest between their located neighbours: the same
-  text (first one, 0.85 when several) or `fuzzyFind` (≥ 0.55 confidence, half the words shared; `alignText` maps
+  (Fenwick tree; a unit under 6 characters inside longer text is no anchor, so a year from another slide cannot hold a
+  footer), single out-of-order hits as `moved` (0.9), then the rest between their located neighbours, never over text
+  already taken: the same text (first one, 0.85 when several) or `fuzzyFind` (≥ 0.55 confidence, half the words shared; `alignText` maps
   offsets); `pageOffset` maps a unit offset into the page. `apply.ts`: `updateFromVersion(page, original, updated,
   { includeNotes, minConfidence (0.8), removed: remove | report, decisions: { [key]: skip | apply | place (+ point) } })`
-  works on a copy (text edits, then insertions, then removals):
+  works on a copy (text edits, then insertions, then removals). Text a page's script writes (`code-text.ts`): units
+  not found as text are looked for in the string literals of the page's kept scripts (`<script>`s in the tree and
+  `page-…` snippet assets; `stringsIn` tokenises JS: quotes, escapes, template parts around `${…}`, comments and
+  regexes skipped; runs between HTML tags in a literal; only pieces with letters, not code-like strings);
+  `locateInCode` (the same text once normalised: 1, 0.85 when several; inside a longer string: 0.9); changed → the
+  literal is edited (`codeEdit`, escaped for its quote and as HTML between tags), `applied` with `inCode`; removed →
+  `conflict` until applied (then emptied); new text right after it → `not-placed` "add it there by hand"; not with
+  `scope`; result / info `foundInCode`, shown in the report.
   changed → only the changed words are replaced in the text nodes (inline markup around them stays; for a close match
   the words around each change must agree, else `conflict`); removed → the largest block holding only that text, else
   the text and one space; a removed slide found completely → the element holding exactly its text (e.g. its

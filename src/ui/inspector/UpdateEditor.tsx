@@ -22,7 +22,7 @@ export function UpdateEditor({ node }: { node: GraphNode }) {
   const result = useEditor((s) => s.results[node.id]);
   const picking = useEditor((s) => (s.updatePick?.nodeId === node.id ? s.updatePick.key : undefined));
   const report = result?.status === 'ok' ? (result.outputs.report as UpdateChange[] | undefined) : undefined;
-  const info = result?.info as { found?: number; units?: number; unchanged?: number } | undefined;
+  const info = result?.info as { found?: number; foundInCode?: number; units?: number; unchanged?: number } | undefined;
   const update = (patch: Partial<UpdateNodeConfig>) => editorStore.getState().updateConfig<UpdateNodeConfig>(node.id, (c) => ({ ...c, ...patch }));
   const decide = (key: string, decision: UpdateDecision | undefined) =>
     editorStore.getState().updateConfig<UpdateNodeConfig>(node.id, (c) => {
@@ -82,6 +82,7 @@ export function UpdateEditor({ node }: { node: GraphNode }) {
         <UpdateReport
           report={report}
           found={info?.found}
+          foundInCode={info?.foundInCode}
           units={info?.units}
           unchanged={info?.unchanged}
           decisions={config.decisions ?? {}}
@@ -98,6 +99,8 @@ export function UpdateEditor({ node }: { node: GraphNode }) {
 export function UpdateReport(props: {
   report: UpdateChange[];
   found?: number;
+  /** Of `found`, how many only in the page's scripts' strings. */
+  foundInCode?: number;
   units?: number;
   unchanged?: number;
   decisions: Record<string, UpdateDecision>;
@@ -131,7 +134,8 @@ export function UpdateReport(props: {
         )}{' '}
         {typeof props.found === 'number' && props.units ? (
           <span className="muted">
-            {props.found} of the original’s {props.units} pieces of text were recognised in the page.
+            {props.found} of the original’s {props.units} pieces of text were recognised in the page
+            {props.foundInCode ? `, ${props.foundInCode} of them in its code (text a script writes)` : ''}.
           </span>
         ) : null}
       </p>

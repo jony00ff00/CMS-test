@@ -126,6 +126,8 @@ export interface UpdateSummary {
   problems: number;
   /** How many of the original's pieces of text were recognised in the page. */
   found?: number;
+  /** Of those, how many only in the page's scripts' strings. */
+  foundInCode?: number;
   units?: number;
   /** The node's own state: waiting for its documents, or an error. */
   message?: string;
@@ -355,7 +357,7 @@ const UPDATE_PROBLEMS = new Set(['not-found', 'low-confidence', 'conflict', 'not
 function describeUpdate(graph: Graph, node: GraphNode, results: Results): UpdateSummary {
   const result = results.base[node.id];
   const changes = result?.status === 'ok' ? ((result.outputs.report as UpdateChange[] | undefined) ?? []) : [];
-  const info = (result?.info ?? {}) as { found?: number; units?: number };
+  const info = (result?.info ?? {}) as { found?: number; foundInCode?: number; units?: number };
   const after = new Set(downstreamOf(graph, node.id));
   return {
     nodeId: node.id,
@@ -364,7 +366,7 @@ function describeUpdate(graph: Graph, node: GraphNode, results: Results): Update
     decisions: (node.config as UpdateNodeConfig)?.decisions ?? {},
     applied: changes.filter((c) => c.status === 'applied').length,
     problems: changes.filter((c) => UPDATE_PROBLEMS.has(c.status)).length,
-    ...(typeof info.found === 'number' && { found: info.found, units: info.units }),
+    ...(typeof info.found === 'number' && { found: info.found, units: info.units, ...(info.foundInCode && { foundInCode: info.foundInCode }) }),
     ...(result && result.status !== 'ok' && { message: result.message ?? (result.status === 'error' ? 'Error' : 'Waiting…') }),
     pageIds: graph.nodes.filter((n) => n.type === 'output' && after.has(n.id)).map((n) => n.id),
   };
