@@ -3,7 +3,7 @@ import { createPortal } from 'react-dom';
 import {
   buildInsertion, caretTarget, createAnchor, elementMatch, enclosingBlock, highlightSelection, HIGHLIGHT_CSS, imagesOf, imageWithFrame, indexDocument, INSERT_MARKER_CSS,
   insertionPointAt, markInsertionPoint, rangeOf, serialize, type CmsDocument, type InsertWhere, type Match, type ObjectNodeConfig, type UpdateNodeConfig,
-  type InsertionPoint, type PointValue, type Selection, type SelectorConfig, type SelectorNodeConfig, outputVariant, parseHtml, withPlace } from '../../engine';
+  type InsertionPoint, type PointValue, type UpdateChange, type Selection, type SelectorConfig, type SelectorNodeConfig, outputVariant, parseHtml, withPlace } from '../../engine';
 import { VariantPicker } from '../variants';
 import { editorStore, useEditor, type EditorState } from '../../store/editor-store';
 import { nodeLabel } from '../node-label';
@@ -12,6 +12,8 @@ import { SlideNav, useSlides } from './SlideNav';
 import { openPreviewWindow, type PreviewWindow } from './preview-window';
 import { PreviewResizer } from './PreviewResizer';
 import { MinimiseButton, RailButton } from '../panels';
+import { withoutScripts } from '../without-scripts';
+import { pinText, unplaced } from '../update/pins';
 
 /** What the preview shows, worked out from the selected node. */
 interface PreviewSource {
@@ -34,6 +36,10 @@ interface PreviewSource {
   insertNodeId?: string;
   /** The views the selected node has (Object, or an Extractor picking by hand); the first is the default. */
   views?: string[];
+  /** Leave the page's scripts out, so its text is the document's (picking text in a page whose script writes some). */
+  plain?: boolean;
+  /** Update from new version: selected text can be picked as the place of one of its changes (`key`: that one). */
+  updatePin?: { nodeId: string; key?: string };
   message?: string;
 }
 
@@ -187,6 +193,19 @@ function previewSource(s: EditorState, view: string | undefined): PreviewSource 
     const result = s.results[selected.id];
     const ok = result?.status === 'ok';
     const pick = s.updatePick?.nodeId === selected.id ? s.updatePick : undefined;
+    if (pick?.mode === 'text' && ok) {
+      // Picking the page's text that a change replaces: the page as its document has it.
+      const page = inputOf(s, selected.id, 'page');
+      const selection = result.outputs.recognised as Selection;
+      return {
+        label: `Select the text in the page that says “${pick.text.length > 40 ? `${pick.text.slice(0, 39)}…` : pick.text}” in its own words (without its scripts)`,
+        doc: selection.document,
+        from: page?.from,
+        selection,
+        plain: true,
+        updatePin: { nodeId: selected.id, key: pick.key },
+      };
+    }
     if (pick && ok) {
       // Picking where new text goes: the result page, a click next to one of its blocks.
       const decision = (selected.config as UpdateNodeConfig).decisions?.[pick.key];
@@ -225,6 +244,8 @@ function previewSource(s: EditorState, view: string | undefined): PreviewSource 
         from: page?.from,
         selection,
         views: UPDATE_VIEWS,
+        plain: true,
+        updatePin: { nodeId: selected.id },
         message: !page ? 'Connect the page to Page.' : (result?.message ?? (selection ? undefined : 'Waiting…')),
       };
     }
@@ -336,7 +357,8 @@ export function Preview({ width, onWidthChange, onDetachedChange, minimised, onM
         const marked = await markInsertionPoint(source.doc, source.insert.where, source.insert.block);
         return withBridge(serialize(marked, { fullDocument: true, inlineAssets: true }), HIGHLIGHT_CSS + INSERT_MARKER_CSS);
       }
-      const doc = source.selection && source.selection.document === source.doc ? await highlightSelection(source.selection) : source.doc;
+      const highlighted = source.selection && source.selection.document === source.doc ? await highlightSelection(source.selection) : source.doc;
+      const doc = source.plain ? withoutScripts(highlighted) : highlighted;
       return withBridge(serialize(doc, { fullDocument: true, inlineAssets: true }), HIGHLIGHT_CSS);
     })()
       .then((html) => !cancelled && setPage(html))
@@ -428,6 +450,26 @@ export function Preview({ width, onWidthChange, onDetachedChange, minimised, onM
   };
   const imageHasFrame = useMemo(() => !!image && !!source.doc && !!imageMatch(source.doc, image.number, image.alt, true, true), [image, source.doc]);
 
+  /** The selected text as the place of a change: replaced by its new version. */
+  const savePin = (key: string | undefined) => {
+    const report = s.results[source.updatePin?.nodeId ?? '']?.outputs.report as UpdateChange[] | undefined;
+    const change = report?.find((c) => c.key === key);
+    if (!picked || !source.doc || !source.updatePin || !change) return;
+    const match = toMatch(source.doc, picked);
+    const range = match && rangeOf(indexDocument(source.doc), match);
+    if (!range) {
+      editorStore.getState().notify('error', 'That text could not be found in the page. Try selecting it again.');
+      return;
+    }
+    const error = pinText(source.updatePin.nodeId, change, source.doc, { ...range, text: picked.text });
+    if (error) editorStore.getState().notify('error', error);
+    else editorStore.getState().setUpdatePick(undefined);
+    dismiss();
+  };
+  const pinChoices = source.updatePin ? unplaced(s.results[source.updatePin.nodeId]?.outputs.report as UpdateChange[] | undefined) : [];
+  const [pinKey, setPinKey] = useState<string>();
+  const chosenPin = source.updatePin?.key ?? (pinChoices.some((c) => c.key === pinKey) ? pinKey : pinChoices[0]?.key);
+
   const short = picked && (picked.text.length > 48 ? `${picked.text.slice(0, 47)}…` : picked.text).replace(/\n/g, ' ');
   const label = page ? source.label : (source.message ?? source.label);
 
@@ -457,6 +499,26 @@ export function Preview({ width, onWidthChange, onDetachedChange, minimised, onM
             }}
           >
             <span className="quote">“{short}”</span>
+            {source.updatePin && source.updatePin.key && (
+              <button type="button" onClick={() => savePin(source.updatePin!.key)}>
+                Replace with the new version
+              </button>
+            )}
+            {source.updatePin && !source.updatePin.key && pinChoices.length > 0 && (
+              <>
+                <select aria-label="Change it is the place of" value={chosenPin} onChange={(e) => setPinKey(e.target.value)}>
+                  {pinChoices.map((c) => (
+                    <option key={c.key} value={c.key}>
+                      {c.slide ? `Slide ${c.slide.number}: ` : ''}
+                      {(c.old ?? '').length > 40 ? `${c.old!.slice(0, 39)}…` : c.old}
+                    </option>
+                  ))}
+                </select>
+                <button type="button" onClick={() => savePin(chosenPin)}>
+                  Replace with its new version
+                </button>
+              </>
+            )}
             {source.manualSelectorId && (
               <button type="button" onClick={() => save('existing')}>
                 Add to {nodeLabel(s.graph.nodes.find((n) => n.id === source.manualSelectorId), source.manualSelectorId)}

@@ -7,9 +7,10 @@ import type { InsertionPoint } from '../insert';
 import type { CmsDocument, Selection } from '../types';
 import { clearOtherText, copyElement, fillText, hasKeptContent, insertNextTo, NEVER_REMOVE, ownBlock, slideContainer } from './add';
 import { diffVersions, type Change, type VersionDiff } from './diff';
-import { applyCodeEdits, codeEdit, codeStrings, locateInCode, type CodeEdit } from './code-text';
+import { applyCodeEdits, codeEdit, codeStrings, locateInCode, type CodeEdit, type CodeLocation, type CodeString } from './code-text';
+import { locateRelative } from './relative';
 import { locateUnits, pageOffset, pageText, type Location, type PageText } from './locate';
-import { normalizeText } from './normalize';
+import { normalizeText, normalizedOffset } from './normalize';
 import { documentUnits, shorten, slideName, type Unit } from './units';
 
 export type UpdateStatus =
@@ -44,6 +45,23 @@ export interface UpdateChange {
   wholeSlide?: boolean;
   /** Found in the page's code: a string in one of its scripts, which writes the text when the page runs. */
   inCode?: boolean;
+  /** Why the text is thought to be where it is (a guess from its neighbours or a table, or picked by hand). */
+  reason?: string;
+}
+
+/**
+ * A place in the page picked for a piece of the original (by hand, or a suggestion accepted): the piece is changed
+ * there, whatever the page's text is.
+ */
+export interface UpdatePinTarget {
+  /** The original's text it stands for (its slide narrows it down). */
+  original: { text: string; slide?: number };
+  /** A range of the page's text index, or a string in the page's code (its text; `occurrence` among the same strings). */
+  target: { kind: 'range'; start: number; end: number } | { kind: 'code'; text: string; occurrence?: number };
+  /** Said in the report ("Picked by hand", "Suggested by Claude: …"). */
+  label?: string;
+  /** What the picked text becomes (the page's own words with the change made), in place of the new version's text. */
+  replacement?: string;
 }
 
 export interface UpdateDecision {
@@ -66,6 +84,8 @@ export interface UpdateOptions {
    * as it is. Changes whose text is found only outside them are reported as outside the selection, not as problems.
    */
   scope?: { start: number; end: number }[];
+  /** Places picked for pieces of the original: they win over where the text was found (or not found). */
+  pins?: UpdatePinTarget[];
 }
 
 export interface UpdateResult {
@@ -79,6 +99,8 @@ export interface UpdateResult {
   found: number;
   /** Of those, how many only in its scripts' strings. */
   foundInCode: number;
+  /** Where each of the original's units was found (by unit index): a range of the page's text, or a string of its code. */
+  places: ({ start: number; end: number; how: Location['how'] } | { code: string } | undefined)[];
   units: number;
   unchanged: number;
   warnings: string[];
@@ -113,13 +135,52 @@ export function updateFromVersion(page: CmsDocument, original: CmsDocument, upda
   const index = buildTextIndex(tree);
   const text = pageText(index.text);
   const located = locateUnits(text, a.units);
+  const warnings = [...diff.warnings];
+  // The scripts' strings, read once (for picked places in the code and for text not found).
+  let pieces: CodeString[] | undefined;
+  const scriptStrings = () => (pieces ??= codeStrings(copy, tree));
+  const codePins = new Map<Unit, CodeLocation>();
+  const replacements = new Map<Unit, string>();
+  const pinned = new Set<number>();
+  for (const pin of options.pins ?? []) {
+    const want = normalizeText(pin.original.text).text;
+    const k = a.units.findIndex((u, i) => !pinned.has(i) && u.norm.text === want && (pin.original.slide === undefined || u.slide?.number === pin.original.slide));
+    const label = pin.label ?? 'Picked by hand';
+    if (k < 0) {
+      warnings.push(`“${shorten(pin.original.text, 40)}” (${label.toLowerCase()}) is not in the original version`);
+      continue;
+    }
+    if (pin.target.kind === 'range') {
+      const { start, end } = pin.target;
+      if (!(start >= 0 && end > start && end <= text.raw.length)) {
+        warnings.push(`The place picked for “${shorten(pin.original.text, 40)}” is outside the page`);
+        continue;
+      }
+      // Whatever else was thought to be there is not.
+      located.forEach((l, i) => {
+        if (l && l.start < end && start < l.end) located[i] = undefined;
+      });
+      located[k] = { unit: a.units[k], start, end, normStart: normalizedOffset(text.norm, start), normEnd: normalizedOffset(text.norm, end), how: 'picked', confidence: 1, reason: label };
+    } else {
+      const want = normalizeText(pin.target.text).text;
+      const piece = scriptStrings().filter((p) => normalizeText(p.text).text === want)[pin.target.occurrence ?? 0];
+      if (!piece) {
+        warnings.push(`The string picked in the page’s code for “${shorten(pin.original.text, 40)}” is gone`);
+        continue;
+      }
+      located[k] = undefined;
+      codePins.set(a.units[k], { unit: a.units[k], piece, start: 0, end: piece.text.length, confidence: 1, reason: label });
+    }
+    pinned.add(k);
+    if (pin.replacement !== undefined) replacements.set(a.units[k], pin.replacement);
+  }
   const where = new Map<Unit, Location>();
   // Found, but outside the part of the page to change: left alone.
   const outside = new Set<Unit>();
   const inScope = (l: Location) => !options.scope || options.scope.some((r) => l.start >= r.start && l.end <= r.end);
   located.forEach((l, k) => {
     if (!l) return;
-    if (inScope(l)) where.set(a.units[k], l);
+    if (inScope(l) || l.how === 'picked') where.set(a.units[k], l);
     else {
       outside.add(a.units[k]);
       located[k] = undefined;
@@ -128,17 +189,26 @@ export function updateFromVersion(page: CmsDocument, original: CmsDocument, upda
   const OUTSIDE = 'Outside the selected part of the page: left as it is';
   // Text the page's scripts write when it runs is not in its text: look for the rest in their strings (not when only a
   // selected part of the page is changed: scripts are outside any selection).
-  const inCode = options.scope ? new Map() : locateInCode(codeStrings(copy, tree), a.units.filter((_, k) => !located[k]));
+  const inCode = options.scope ? new Map<Unit, CodeLocation>() : locateInCode(scriptStrings(), a.units.filter((u, k) => !located[k] && !codePins.has(u)));
+  for (const [u, l] of codePins) inCode.set(u, l);
   const codeEdits: CodeEdit[] = [];
   const CODE = 'in the page’s code (a script writes it)';
 
   const edits: TextEdit[] = [];
+  const fills: { el: Element; text: string }[] = [];
   const removeBlocks: Element[] = [];
   const added: { change: Extract<Change, { kind: 'added' }>; report: UpdateChange }[] = [];
   const removedUnits = new Set<Unit>();
   const changes: UpdateChange[] = [];
-  const warnings = [...diff.warnings];
   const ix = indexDocument(copy);
+  // Still not found: where it sits next to text that was found (between two neighbours, the same cell of a table).
+  if (!options.scope) {
+    const guesses = locateRelative({ ix, text }, a.ix, a.units, located, new Set(inCode.keys()));
+    for (const [k, l] of guesses) {
+      located[k] = l;
+      where.set(a.units[k], l);
+    }
+  }
 
   // A slide removed as a whole: the element holding exactly its text (e.g. its <section>) goes in one piece.
   const slideBlocks = options.removed === 'report' ? new Map<Change, Element>() : removedSlideBlocks(ix, text, diff.changes, where, minConfidence, decisions);
@@ -169,7 +239,7 @@ export function updateFromVersion(page: CmsDocument, original: CmsDocument, upda
     }
     const code = loc ? undefined : inCode.get(change.old);
     if (code) {
-      const found = { confidence: round(code.confidence), how: 'exact' as const, inCode: true };
+      const found = { confidence: round(code.confidence), how: code.reason ? ('picked' as const) : ('exact' as const), inCode: true, ...(code.reason && { reason: code.reason }) };
       if (code.confidence < minConfidence && decision !== 'apply') {
         changes.push({ ...base, ...found, status: 'low-confidence', message: `Found only ${code.ambiguous ? 'in several places ' : 'roughly '}${CODE}: not changed` });
       } else if (change.kind === 'removed') {
@@ -182,8 +252,8 @@ export function updateFromVersion(page: CmsDocument, original: CmsDocument, upda
           changes.push({ ...base, ...found, status: 'conflict', message: `Removed, but it is ${CODE}: take it out there by hand, or apply to leave the text empty` });
         }
       } else {
-        codeEdits.push(codeEdit(code.piece, code.start, code.end, change.new.text));
-        changes.push({ ...base, ...found, status: 'applied', message: `Changed ${CODE}` });
+        codeEdits.push(codeEdit(code.piece, code.start, code.end, replacements.get(change.old) ?? change.new.text));
+        changes.push({ ...base, ...found, status: 'applied', message: code.reason ? `Changed ${CODE}, at the string picked (${code.reason.toLowerCase()})` : `Changed ${CODE}` });
       }
       continue;
     }
@@ -192,9 +262,11 @@ export function updateFromVersion(page: CmsDocument, original: CmsDocument, upda
       else changes.push({ ...base, status: 'not-found', message: 'Not found in the page' });
       continue;
     }
-    const found = { confidence: round(loc.confidence), how: loc.how };
+    const found = { confidence: round(loc.confidence), how: loc.how, ...(loc.reason && { reason: loc.reason }) };
+    const sure = `${Math.round(loc.confidence * 100)}% sure`;
     if (loc.confidence < minConfidence && decision !== 'apply') {
-      changes.push({ ...base, ...found, status: 'low-confidence', message: `Found only roughly (${Math.round(loc.confidence * 100)}% sure): not changed` });
+      const message = loc.reason ? `Probably here: ${lowerFirst(loc.reason)} (${sure}): not changed` : `Found only roughly (${sure}): not changed`;
+      changes.push({ ...base, ...found, status: 'low-confidence', message });
       continue;
     }
     if (change.kind === 'removed') {
@@ -207,6 +279,19 @@ export function updateFromVersion(page: CmsDocument, original: CmsDocument, upda
       if (block) removeBlocks.push(block);
       else edits.push(removalEdit(text.raw, loc));
       changes.push({ ...base, ...found, status: 'applied', message: slideBlocks.has(change) ? `Removed with its slide (its ${block!.tagName})` : block ? `Removed (its ${block.tagName})` : 'Removed' });
+      continue;
+    }
+    // Found by where it is (or picked), with other words: the page's text there becomes the new text.
+    const byPlace = loc.how === 'position' || loc.how === 'table' || loc.how === 'picked';
+    const replacement = replacements.get(change.old);
+    if (byPlace && (replacement !== undefined || normalizeText(text.raw.slice(loc.start, loc.end)).text !== change.old.norm.text)) {
+      const value = replacement ?? change.new.text;
+      // A whole block: its text becomes the new text (formatting of its first words kept, emptied inline elements go).
+      const block = wholeBlock(ix, text, loc);
+      if (block) fills.push({ el: block, text: value });
+      else edits.push({ start: loc.start, end: loc.end, text: value, bias: 'forward' });
+      const message = loc.how === 'picked' ? `Replaced the text picked (${lowerFirst(loc.reason ?? 'by hand')}) with the new version` : `Replaced with the new version (${lowerFirst(loc.reason ?? '')})`;
+      changes.push({ ...base, ...found, status: 'applied', message });
       continue;
     }
     // Changed: only the words that changed, where the page still has the original's words around them.
@@ -231,7 +316,9 @@ export function updateFromVersion(page: CmsDocument, original: CmsDocument, upda
       continue;
     }
     edits.push(...planned);
-    changes.push({ ...base, ...found, status: 'applied', message: loc.how === 'exact' ? 'Changed' : loc.how === 'moved' ? 'Changed (found elsewhere in the page)' : `Changed (found ${Math.round(loc.confidence * 100)}% sure)` });
+    const how =
+      loc.how === 'exact' ? 'Changed' : loc.how === 'moved' ? 'Changed (found elsewhere in the page)' : loc.reason ? `Changed (${lowerFirst(loc.reason)})` : `Changed (found ${sure})`;
+    changes.push({ ...base, ...found, status: 'applied', message: how });
   }
 
   // New text right after (or, first in its group, before) text the page's scripts write belongs in the script too: it is
@@ -258,6 +345,12 @@ export function updateFromVersion(page: CmsDocument, original: CmsDocument, upda
   }
   // Text first (by offsets), then new elements (next to elements, maybe one that goes: new text in its place), then removals.
   applyTextEdits(index, edits, warnings);
+  for (const f of fills) {
+    fillText(f.el, f.text);
+    // Space that stood between the old words and an inline element now gone.
+    const last = f.el.children[f.el.children.length - 1];
+    if (last?.type === 'text') last.value = last.value.trimEnd();
+  }
   for (const ins of insertions) {
     if (insertNextTo(tree, ins.target, ins.side, ins.nodes)) {
       for (const { report, message } of ins.reports) Object.assign(report, { status: 'applied', message });
@@ -269,7 +362,8 @@ export function updateFromVersion(page: CmsDocument, original: CmsDocument, upda
     if (codeEdits.some((e) => e.owner.kind === 'asset')) copy.meta = { ...copy.meta, snippetAssets: assets };
   }
 
-  const found = located.filter(Boolean).length + inCode.size;
+  // Guesses from neighbours alone are not recognised text.
+  const found = located.filter((l) => l && l.how !== 'position').length + inCode.size;
   if (options.scope && !found) {
     warnings.push('None of the original’s text was found in the selected part of the page');
   } else if (!options.scope && a.units.length >= 5 && found / a.units.length < 0.3) {
@@ -281,7 +375,7 @@ export function updateFromVersion(page: CmsDocument, original: CmsDocument, upda
     matches: located
       .filter((l): l is Location => !!l)
       .sort((x, y) => x.start - y.start)
-      .map((l) => ({ match: { kind: 'text' as const, start: l.start, end: l.end }, text: text.raw.slice(l.start, l.end), status: l.how === 'fuzzy' ? 'fuzzy' : l.how === 'moved' ? 'moved' : 'exact', confidence: round(l.confidence) })),
+      .map((l) => ({ match: { kind: 'text' as const, start: l.start, end: l.end }, text: text.raw.slice(l.start, l.end), status: l.how === 'fuzzy' || l.how === 'position' || l.how === 'table' ? 'fuzzy' : l.how === 'moved' ? 'moved' : 'exact', confidence: round(l.confidence) })),
     warnings: [],
   };
   // Where the new text ended up, for the preview.
@@ -306,6 +400,12 @@ export function updateFromVersion(page: CmsDocument, original: CmsDocument, upda
     changed,
     found,
     foundInCode: inCode.size,
+    places: a.units.map((u, k) => {
+      const l = located[k];
+      if (l) return { start: l.start, end: l.end, how: l.how };
+      const c = inCode.get(u);
+      return c ? { code: c.piece.text } : undefined;
+    }),
     units: a.units.length,
     unchanged: diff.unchanged,
     warnings,
@@ -327,6 +427,19 @@ function elementPaths(root: Root): Map<Element, number[]> {
   return out;
 }
 
+/** The block element whose text is exactly the range (trimmed), if there is one. */
+function wholeBlock(ix: DocIndex, text: PageText, loc: Location): Element | undefined {
+  const block = enclosingBlock(ix, loc.start);
+  const el = block && nodeAtPath(ix.doc.tree, [...block.parent, block.start]);
+  if (!block || el?.type !== 'element') return undefined;
+  const r = rangeOf(ix, block);
+  if (!r) return undefined;
+  const t = text.raw.slice(r.start, r.end);
+  const lead = t.length - t.trimStart().length;
+  const trail = t.length - t.trimEnd().length;
+  return r.start + lead === loc.start && r.end - trail === loc.end ? el : undefined;
+}
+
 /** The page's whole line (block) around a range. */
 function lineAround(raw: string, start: number, end: number): string {
   const from = raw.lastIndexOf('\n', start - 1) + 1;
@@ -335,6 +448,7 @@ function lineAround(raw: string, start: number, end: number): string {
 }
 
 const round = (n: number) => Math.round(n * 100) / 100;
+const lowerFirst = (s: string) => (s ? s[0].toLowerCase() + s.slice(1) : s);
 
 function describe(change: Change): Omit<UpdateChange, 'status' | 'message'> {
   const unit = change.kind === 'added' ? change.new : change.old;

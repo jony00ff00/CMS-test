@@ -1,10 +1,10 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import type { Element, Root } from 'hast';
 import { caretTarget, insertionPointAt, INSERT_MARKER_CSS, markInsertionPoint, serialize, storeFile, type CmsDocument, type OutputConfig } from '../../engine';
 import { addPage, removePage, setPageOptions } from '../../simple/edit';
 import { pageContent, resultFor, type PageProblem, type ProjectSummary, type SimplePage } from '../../simple/model';
 import { editorStore, useEditor } from '../../store/editor-store';
 import { download } from '../download';
+import { withoutScripts } from '../without-scripts';
 import { BRIDGE_SOURCE, withBridge, type BridgeMessage } from '../preview/bridge';
 import { SlideNav, useSlides } from '../preview/SlideNav';
 import { pageDocument, StatusDot, useSimple } from './shared';
@@ -195,16 +195,6 @@ function commonName(names: string[]): string {
   let prefix = names[0] ?? '';
   for (const n of names) while (!n.startsWith(prefix)) prefix = prefix.slice(0, -1);
   return prefix.replace(/[-_. ]+$/, '');
-}
-
-function withoutScripts(doc: CmsDocument): CmsDocument {
-  const strip = <T extends Root | Element>(node: T): T => ({
-    ...node,
-    children: node.children
-      .filter((c) => !(c.type === 'element' && c.tagName === 'script'))
-      .map((c) => (c.type === 'element' ? strip(c) : c)),
-  }) as T;
-  return { ...doc, tree: strip(doc.tree), meta: { ...doc.meta, snippetAssets: doc.meta.snippetAssets?.map((a) => ({ ...a, js: undefined })) } };
 }
 
 /** The page as it will be downloaded; while picking a place, its document with the bridge, so clicks report where. */

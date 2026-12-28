@@ -73,8 +73,12 @@ export interface EditorState {
   /** The library snippet open in the inspector (instead of the selected node). */
   openSnippetId?: string;
   /** An "Update from new version" node's new text whose place is being picked in the preview. */
-  updatePick?: { nodeId: string; key: string; text: string };
-  setUpdatePick(pick?: { nodeId: string; key: string; text: string }): void;
+  /**
+   * Update from new version: picking in the preview for one of its changes. `place`: where new text goes (a click);
+   * `text`: the page's text that a change should replace (a selection in the page, shown without its scripts).
+   */
+  updatePick?: UpdatePick;
+  setUpdatePick(pick?: UpdatePick): void;
 
   addNode(type: string, position?: { x: number; y: number }): string;
   removeNodes(ids: string[]): void;
@@ -200,6 +204,13 @@ export interface EditorState {
 
 /** The part of localStorage the store uses. */
 export type EditorView = 'nodes' | 'simple';
+
+export interface UpdatePick {
+  nodeId: string;
+  key: string;
+  text: string;
+  mode?: 'place' | 'text';
+}
 
 export const VIEW_KEY = 'node-cms:view';
 

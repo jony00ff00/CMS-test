@@ -1,7 +1,11 @@
-import type { ReactNode } from 'react';
-import { DEFAULT_MIN_CONFIDENCE, wordDiff, type GraphNode, type UpdateChange, type UpdateDecision, type UpdateNodeConfig, type UpdateStatus } from '../../engine';
+import { lazy, Suspense, useMemo, type ReactNode } from 'react';
+import { DEFAULT_MIN_CONFIDENCE, pageCodeStrings, wordDiff, type GraphNode, type UpdateChange, type UpdateDecision, type UpdateNodeConfig, type UpdateStatus } from '../../engine';
 import { editorStore, useEditor } from '../../store/editor-store';
+import { pinCode, unpin, UNPLACED, updatePage } from '../update/pins';
 import { CheckboxField, SelectField } from './fields';
+
+// The Claude panel loads its code (and the SDK) only when shown.
+const ClaudeMatches = lazy(() => import('./ClaudeMatches'));
 
 const STATUS_WORDS: Record<UpdateStatus, string> = {
   applied: 'Done',
@@ -20,7 +24,11 @@ export function UpdateEditor({ node }: { node: GraphNode }) {
   const config = node.config as UpdateNodeConfig;
   const inputs = useEditor((s) => ['page', 'original', 'updated'].filter((p) => !s.graph.edges.some((e) => e.target === node.id && e.targetPort === p)).join(','));
   const result = useEditor((s) => s.results[node.id]);
-  const picking = useEditor((s) => (s.updatePick?.nodeId === node.id ? s.updatePick.key : undefined));
+  const pick = useEditor((s) => (s.updatePick?.nodeId === node.id ? s.updatePick : undefined));
+  const picking = pick?.mode === 'text' ? undefined : pick?.key;
+  const pickingText = pick?.mode === 'text' ? pick.key : undefined;
+  const page = useEditor((s) => updatePage(s, node.id));
+  const code = useMemo(() => (page ? pageCodeStrings(page) : []), [page]);
   const report = result?.status === 'ok' ? (result.outputs.report as UpdateChange[] | undefined) : undefined;
   const info = result?.info as { found?: number; foundInCode?: number; units?: number; unchanged?: number } | undefined;
   const update = (patch: Partial<UpdateNodeConfig>) => editorStore.getState().updateConfig<UpdateNodeConfig>(node.id, (c) => ({ ...c, ...patch }));
@@ -89,7 +97,20 @@ export function UpdateEditor({ node }: { node: GraphNode }) {
           decide={decide}
           onPick={(c) => editorStore.getState().setUpdatePick(picking === c.key ? undefined : { nodeId: node.id, key: c.key, text: c.new ?? '' })}
           picking={picking}
+          onPickText={(c) => editorStore.getState().setUpdatePick(pickingText === c.key ? undefined : { nodeId: node.id, key: c.key, text: c.old ?? '', mode: 'text' })}
+          pickingText={pickingText}
+          codeStrings={code.map((c) => c.text)}
+          onCode={(c, i) => {
+            const error = page ? pinCode(node.id, c, page, i) : 'Connect the page first';
+            if (error) editorStore.getState().notify('error', error);
+          }}
         />
+      )}
+      <PinList node={node} />
+      {report && page && (
+        <Suspense fallback={null}>
+          <ClaudeMatches node={node} />
+        </Suspense>
       )}
     </>
   );
@@ -109,6 +130,11 @@ export function UpdateReport(props: {
   onPick?: (change: UpdateChange) => void;
   /** The change whose place is being picked. */
   picking?: string;
+  /** Pick the page's text a change replaces (select it in the preview), or one of the page's script strings. */
+  onPickText?: (change: UpdateChange) => void;
+  pickingText?: string;
+  codeStrings?: string[];
+  onCode?: (change: UpdateChange, index: number) => void;
 }) {
   const { report, decisions, decide, onPick, picking } = props;
   const applied = report.filter((c) => c.status === 'applied').length;
@@ -160,7 +186,11 @@ export function UpdateReport(props: {
                     </div>
                     <p className="update-text">{changeText(c)}</p>
                     {c.message !== 'Changed' && c.message !== 'Removed' && <p className="small muted">{c.message}</p>}
+                    {c.reason && c.how === 'picked' && <p className="small update-picked">{c.reason}</p>}
                     <ChangeActions change={c} decision={decisions[c.key]} decide={decide} onPick={onPick} picking={picking === c.key} />
+                    {props.onPickText && c.kind !== 'added' && UNPLACED.has(c.status) && !decisions[c.key] && (
+                      <PlaceActions change={c} picking={props.pickingText === c.key} onPickText={props.onPickText} codeStrings={props.codeStrings ?? []} onCode={props.onCode} />
+                    )}
                   </div>
                 </li>
               );
@@ -223,6 +253,67 @@ function ChangeActions(props: {
         {added ? 'Leave out' : 'Skip'}
       </button>
     </div>
+  );
+}
+
+/** Where the page has a change the node could not place: text selected in the preview, or a string of its code. */
+function PlaceActions(props: { change: UpdateChange; picking: boolean; onPickText: (c: UpdateChange) => void; codeStrings: string[]; onCode?: (c: UpdateChange, index: number) => void }) {
+  const { change: c, picking, codeStrings } = props;
+  if (picking) {
+    return (
+      <div className="button-row">
+        <span className="small warn-text">Select the text in the preview that says it…</span>
+        <button type="button" onClick={() => props.onPickText(c)}>
+          Cancel
+        </button>
+      </div>
+    );
+  }
+  return (
+    <div className="button-row">
+      <button type="button" onClick={() => props.onPickText(c)} title="Select the text in the page (shown without its scripts) that this replaces">
+        Pick the text in the page
+      </button>
+      {codeStrings.length > 0 && props.onCode && (
+        <select aria-label="A string in the page’s code" value="" onChange={(e) => e.target.value !== '' && props.onCode!(c, Number(e.target.value))}>
+          <option value="">In the page’s code…</option>
+          {codeStrings.map((t, i) => (
+            <option key={i} value={i}>
+              {t.length > 50 ? `${t.slice(0, 49)}…` : t}
+            </option>
+          ))}
+        </select>
+      )}
+    </div>
+  );
+}
+
+/** The places picked for changes (by hand, or Claude's suggestions accepted), each with Remove. */
+function PinList({ node }: { node: GraphNode }) {
+  const pins = (node.config as UpdateNodeConfig).pins ?? [];
+  const names = useEditor((s) => s.graph.nodes.filter((n) => n.type === 'selector').map((n) => `${n.id}\u0000${n.name ?? n.id}`).join('\u0001'));
+  if (!pins.length) return null;
+  const nameOf = new Map(names.split('\u0001').map((x) => x.split('\u0000') as [string, string]));
+  return (
+    <section className="update-pins" aria-label="Places picked">
+      <h3>Places picked</h3>
+      <p className="small muted">The changes below are made at these places, whatever the page says there.</p>
+      <ul>
+        {pins.map((p) => (
+          <li key={p.id}>
+            <span className="update-text">“{p.original.text.length > 50 ? `${p.original.text.slice(0, 49)}…` : p.original.text}”</span>
+            <span className="small muted">
+              {' '}
+              → {p.target.kind === 'code' ? `the page’s code: “${p.target.text.length > 40 ? `${p.target.text.slice(0, 39)}…` : p.target.text}”` : `text picked by ${nameOf.get(p.target.nodeId) ?? p.target.nodeId}`}
+              {p.replacement ? `, as “${p.replacement}”` : ''} · {p.via === 'claude' ? 'suggested by Claude' : 'by hand'}
+            </span>
+            <button type="button" className="ghost" onClick={() => unpin(node.id, p.id)}>
+              Remove
+            </button>
+          </li>
+        ))}
+      </ul>
+    </section>
   );
 }
 

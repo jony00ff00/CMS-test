@@ -31,6 +31,8 @@ export interface CodeLocation {
   end: number;
   confidence: number;
   ambiguous?: boolean;
+  /** Picked by hand (or a suggestion accepted): said in the report. */
+  reason?: string;
 }
 
 const JS_TYPES = /^(|text\/javascript|application\/javascript|module|application\/json|application\/ld\+json)$/i;

@@ -252,6 +252,37 @@ Snippet nodes wrap or add to those parts, and Output previews or exports the res
   literal is edited (`codeEdit`, escaped for its quote and as HTML between tags), `applied` with `inCode`; removed →
   `conflict` until applied (then emptied); new text right after it → `not-placed` "add it there by hand"; not with
   `scope`; result / info `foundInCode`, shown in the report.
+  Engine 0.17.0, where text sits and picked places: `relative.ts` `locateRelative` for units still not found (not with
+  `scope`): R2 tables (`tableCells`: the page's cell with the same row and column headings, `how: 'table'`, 0.85) and R1
+  neighbours (a run of missing units between two found ones on the same slide: as many page blocks between as units →
+  `how: 'position'` 0.6 each (`BETWEEN_CONFIDENCE`); one unit, several blocks → the most alike (Dice ≥ 0.3) at 0.5);
+  `Location.reason` ("Between “A” and “B”"), below `minConfidence` → low-confidence "Probably here: …"; guesses from
+  neighbours do not count in `found`. Pins (`UpdateOptions.pins`, `UpdatePinTarget` { original { text, slide? }, target
+  range | code { text, occurrence }, label, replacement? }) win over everything (`how: 'picked'`, 1); a code pin edits
+  that string. Found by place (position / table / picked) with other words, or with a `replacement`: the range becomes
+  the new text (a whole block: `fillText` on it), else only the changed words. `UpdateChange.reason`,
+  `UpdateResult.places` (where each unit was found). Node: input `targets` ("Picked text", selection, multiple,
+  `bySource`), config `pins` (`UpdatePin` { id, original, target selector { nodeId } | code, via hand | claude, reason,
+  replacement }; `pinLabel`), a gone pick is a problem, info `pins`; `updateNodeInputs`, `updateMatchRequest(graph,
+  results, nodeId, name)`. `suggest.ts` (Claude): `matchRequest(page, original, updated, options, name)` → `MatchRequest`
+  (`REQUEST_FORMAT`, id = hash of page and changes, `MATCH_INSTRUCTIONS`, page `blocks` b1… (`pageBlocks`) and `code`
+  c1… (`pageCodeStrings`), changes not-found / low-confidence / conflict with slide, old / new, guess, before / after
+  and where they were found) or undefined; `ANSWER_SCHEMA` / `MatchAnswer` { matches: { change, target, text?,
+  new_text?, reason, confidence? } }; `readMatchAnswer(request, page, answer)` → `MatchSuggestion`s + errors (unknown
+  change or place, part not in its block, a change twice, a place taken, another request's id); `requestMessage`.
+  `pins.ts`: `addPins(graph, updateId, page, places)` (a manual Selector "Replace: …" per text place from the page's
+  source (`pageSourceOf`, through a Selector at Page) into `targets`, code pins in config; the same original again
+  replaces its pin and Selector), `removePin`, `suggestionPlaces`. UI: Recognised view and "Pick the text in the page"
+  (`updatePick.mode: 'text'`) show the page without its scripts (`withoutScripts`, `PreviewSource.plain`), a selection
+  → "Replace with the new version" (or a list of the unplaced changes); "In the page's code…" select; "Places picked"
+  (`PinList`, Remove); `ClaudeMatches.tsx` (lazy): "Ask Claude" (`src/ui/claude/ask.ts`: `@anthropic-ai/sdk` loaded on
+  demand, `dangerouslyAllowBrowser`, key in localStorage `node-cms:anthropic-key`, `claude-opus-5-6`, beta
+  `messages.parse` + `betaJSONSchemaOutputFormat`, `fallbacks: 'default'`, effort medium), "Download request" / "Load
+  answer…", suggestions with reason and %, Accept / Dismiss / Accept all (`src/ui/update/pins.ts`). Claude Code on your
+  computer: `npm run matches -- prepare <project> | apply <project> <answer>` (or `--page --original --updated
+  [--slides]` → `<page>.updated.html`; `scripts/update-matches.ts`, pairs under `--min` 0.5 left out) and the project
+  skill `.claude/skills/update-matches/SKILL.md`. Tests `update-relative`, `update-suggest`, `update-matches-cli`
+  (engine), e2e "a change placed by hand … and by Claude (API mocked)".
   changed → only the changed words are replaced in the text nodes (inline markup around them stays; for a close match
   the words around each change must agree, else `conflict`); removed → the largest block holding only that text, else
   the text and one space; a removed slide found completely → the element holding exactly its text (e.g. its
@@ -698,6 +729,7 @@ Snippet nodes wrap or add to those parts, and Output previews or exports the res
 - `npm test`: unit tests (must pass before every commit)
 - `npm run e2e`: Playwright tests (builds, serves on :4173, headless Chromium)
 - `npm run build`: type check + build
+- `npm run matches -- prepare|apply …`: Claude Code places an update's leftover changes (skill `update-matches`)
 - `npm run fixtures`: regenerate the test .html, .docx, .pptx (pptxgenjs, `SAMPLE_DECK`) and .json files
 
 ## Definition of done for any task
@@ -719,7 +751,8 @@ problems (expectations), Replace node, Object text and Object without a Point, P
 Word file; the JSON example button was removed), examples rebuilt on Fill template and page variants + Insert items, the scrolly example's static page, the Simple view (documents · additions · pages without nodes, Start from), Update from new version U1–U7
 (a hand-made page updated from two versions of its source: units, diff, locate, apply changed / removed, added text and
 slides copied from the page's own elements, pick a place, Changes view, Simple view flow with "new baseline", example;
-Selectors into its inputs), upright layout (palette on top, inspector and preview in a dock at the bottom; phones
+Selectors into its inputs; text a page's script writes; places from neighbours and tables, text picked by hand, and
+Claude's suggestions, in the app or with Claude Code on your computer), upright layout (palette on top, inspector and preview in a dock at the bottom; phones
 stacked), Fill template slots and content from connected Selectors, slide navigation in the preview, highlighted nodes, PowerPoint L0–L5 (bring in as full slides / text / text and
 pictures; layout model; .pptx export by writing back into the deck; deck styles; shapes and backgrounds; slides as on
 the slide; L6 new decks from any document and a slide template; L7 video and sound, charts drawn from their data,

@@ -220,3 +220,100 @@ test('Update from new version: text a page’s script writes is changed in the s
   await node(page, 'update').click();
   await inspector(page).screenshot({ path: 'test-results/update-code-text.png' });
 });
+
+test('a change placed by hand (text picked in the page), and by Claude (API mocked), then removed', async ({ page }) => {
+  page.on('pageerror', (err) => {
+    if (!err.stack?.includes('about:srcdoc')) throw err;
+  });
+  // The Claude API, answering with the page's block that says the reworded line.
+  let asked: { system?: string; model?: string; fallbacks?: unknown } | undefined;
+  await page.route('https://api.anthropic.com/**', async (route) => {
+    const cors = { 'access-control-allow-origin': '*', 'access-control-allow-headers': '*', 'access-control-allow-methods': 'POST, OPTIONS' };
+    if (route.request().method() === 'OPTIONS') return route.fulfill({ status: 204, headers: cors });
+    const body = JSON.parse(route.request().postData()!);
+    asked = body;
+    const request = JSON.parse((body.messages[0].content as string).replace(/^[^{]*/, ''));
+    const block = request.page.blocks.find((b: { text: string }) => b.text.includes('north gate'));
+    const matches = request.changes.map((c: { id: string }) => ({ change: c.id, target: block.id, new_text: 'We meet at the north gate at 9:30 am', reason: 'The page gives the meeting time in its own words', confidence: 0.9 }));
+    await route.fulfill({
+      status: 200,
+      headers: { ...cors, 'content-type': 'application/json' },
+      body: JSON.stringify({ id: 'msg_1', type: 'message', role: 'assistant', model: body.model, content: [{ type: 'text', text: JSON.stringify({ matches }) }], stop_reason: 'end_turn', stop_sequence: null, usage: { input_tokens: 10, output_tokens: 10 } }),
+    });
+  });
+  await page.goto('/');
+  await page.getByLabel('Project file').setInputFiles(project());
+  await expect(node(page, 'update')).toContainText('1 problem');
+  await node(page, 'update').click();
+  const changes = inspector(page).getByRole('region', { name: 'Changes' });
+  const conflict = changes.locator('.update-change.status-conflict');
+
+  // By hand: pick the page's own line for it, in the page shown without its scripts.
+  await conflict.getByRole('button', { name: 'Pick the text in the page' }).click();
+  await expect(page.getByRole('region', { name: 'Preview' })).toContainText('Select the text in the page that says “Meet at the north gate at 9:00”');
+  await selectText(page, 'We meet at the north gate at 9 am');
+  const actions = page.getByRole('dialog', { name: 'Selected text' });
+  await actions.getByRole('button', { name: 'Replace with the new version' }).click();
+  await expect(node(page, 'update')).not.toContainText('problem');
+  await expect(node(page, 'pin-1bdqvr224bo')).toContainText('Replace: Meet at the north gate at 9:00');
+  const pins = inspector(page).getByRole('region', { name: 'Places picked' });
+  await expect(pins).toContainText('by hand');
+  await expect(changes).toContainText('Picked by hand');
+  await node(page, 'out').click();
+  await expect(preview(page).locator('body')).toContainText('Meet at the north gate at 9:30');
+
+  // Removed: the problem is back, and Claude is offered.
+  await node(page, 'update').click();
+  await pins.getByRole('button', { name: 'Remove' }).click();
+  await expect(node(page, 'update')).toContainText('1 problem');
+  await expect(node(page, 'pin-1bdqvr224bo')).toHaveCount(0);
+
+  const claude = inspector(page).getByRole('region', { name: 'Suggest places with Claude' });
+  await expect(claude).toContainText('1 change could not be placed');
+  await claude.getByLabel('Claude API key').fill('sk-ant-test');
+  await claude.getByRole('button', { name: 'Ask Claude' }).click();
+  const suggestion = claude.locator('.claude-suggestions li');
+  await expect(suggestion).toContainText('At the page’s text: “We meet at the north gate at 9 am” → “We meet at the north gate at 9:30 am”');
+  await expect(suggestion).toContainText('The page gives the meeting time in its own words · 90% sure');
+  expect(asked?.model).toBe('claude-opus-5-6');
+  expect(asked?.fallbacks).toBe('default');
+  expect(asked?.system).toContain('Leave out a change rather than guess');
+  await suggestion.scrollIntoViewIfNeeded();
+  await page.screenshot({ path: 'test-results/update-claude-suggestions.png' });
+  await suggestion.getByRole('button', { name: 'Accept' }).click();
+  await expect(node(page, 'update')).not.toContainText('problem');
+  await expect(pins).toContainText('suggested by Claude');
+  await expect(changes).toContainText('Suggested by Claude: The page gives the meeting time in its own words');
+  await expect(claude).toHaveCount(0);
+  await node(page, 'out').click();
+  await expect(preview(page).locator('body')).toContainText('We meet at the north gate at 9:30 am');
+  // The key stays in this browser.
+  expect(await page.evaluate(() => localStorage.getItem('node-cms:anthropic-key'))).toBe('sk-ant-test');
+});
+
+/** Select `phrase` in the preview, across the text nodes highlights split it into. */
+async function selectText(page: Page, phrase: string) {
+  await expect(preview(page).locator('body')).toContainText(phrase);
+  const frame = (await (await page.locator('iframe[title="Output preview"]').elementHandle())!.contentFrame())!;
+  await frame.evaluate((p) => {
+    const texts: Text[] = [];
+    const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+    for (let n = walker.nextNode(); n; n = walker.nextNode()) texts.push(n as Text);
+    const all = texts.map((t) => t.data).join('');
+    const at = all.indexOf(p);
+    if (at === -1) throw new Error(`"${p}" not found in the preview`);
+    const point = (offset: number): [Text, number] => {
+      let seen = 0;
+      for (const t of texts) {
+        if (offset <= seen + t.data.length) return [t, offset - seen];
+        seen += t.data.length;
+      }
+      throw new Error('past the end');
+    };
+    const range = document.createRange();
+    range.setStart(...point(at));
+    range.setEnd(...point(at + p.length));
+    getSelection()!.removeAllRanges();
+    getSelection()!.addRange(range);
+  }, phrase);
+}

@@ -4,7 +4,11 @@ import { fuzzyFind } from '../text-match';
 import { isWordChar, normalizeText, normalizedOffset, type Normalized } from './normalize';
 import type { Unit } from './units';
 
-export type LocateHow = 'exact' | 'moved' | 'fuzzy';
+/**
+ * exact / moved / fuzzy: by its text. position / table: by where it sits next to text that was found (`relative.ts`).
+ * picked: a place picked by hand (or a suggestion accepted), whatever its text.
+ */
+export type LocateHow = 'exact' | 'moved' | 'fuzzy' | 'position' | 'table' | 'picked';
 
 export interface Location {
   unit: Unit;
@@ -21,6 +25,8 @@ export interface Location {
   ambiguous?: boolean;
   /** For close text: each normalised offset of the unit → normalised offset in the page. */
   align?: Int32Array;
+  /** Why it is thought to be here (position, table, picked). */
+  reason?: string;
 }
 
 export interface PageText {

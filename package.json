@@ -16,9 +16,11 @@
     "example:scrolly": "tsx scripts/make-example-scrolly.ts && tsx scripts/make-example-scrolly-from-text.ts",
     "example:two-outputs": "tsx scripts/make-example-two-outputs.ts",
     "example:update": "tsx scripts/make-example-update.ts",
-    "example:scrolly-snapshots": "tsx scripts/make-example-scrolly-snapshots.ts"
+    "example:scrolly-snapshots": "tsx scripts/make-example-scrolly-snapshots.ts",
+    "matches": "tsx scripts/update-matches.ts"
   },
   "dependencies": {
+    "@anthropic-ai/sdk": "^1.25.0",
     "@codemirror/lang-css": "^6.3.1",
     "@codemirror/lang-html": "^6.4.12",
     "@codemirror/lang-javascript": "^6.2.5",
