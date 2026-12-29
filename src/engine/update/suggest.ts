@@ -149,6 +149,8 @@ export function matchRequest(page: CmsDocument, original: CmsDocument, updated: 
     if (change.kind === 'added') continue;
     const report = byKey.get(change.key) as UpdateChange | undefined;
     if (!report || !UNMATCHED.has(report.status)) continue;
+    // Already found in the page's scripts (a removal there waits for "Apply anyway"): nothing for Claude to place.
+    if (report.inCode) continue;
     const u = change.old;
     const p = result.places[u.index];
     changes.push({

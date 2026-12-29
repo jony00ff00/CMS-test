@@ -150,3 +150,12 @@ describe('accepted suggestions in the graph', () => {
     expect(removePin(left, 'update', last[0].id).nodes.find((n) => n.id === 'update')!.config).toEqual({});
   });
 });
+
+describe('what is not asked', () => {
+  it('leaves out text already found in the page’s scripts (a removal there only waits for Apply anyway)', () => {
+    const o = deck([['Brine', 'Farmers sue the mine', 'Tap water turns salty']]);
+    const u = deck([['Brine', 'Farmers sue the mine']]);
+    const p = parseHtml(`<h1>Brine</h1><p>Farmers sue the mine</p><script>const LABELS = ['Tap water turns salty'];</script>`, { keepCode: true });
+    expect(matchRequest(p, o, u)).toBeUndefined();
+  });
+});
